@@ -2,6 +2,7 @@
 // engineer say about a simulation comes from here, and everything here is computed from recorded telemetry / result data.
 import { CHANNEL_META } from '../../physics/telemetry.js';
 import { DebrisTrack } from '../../physics/debris.js';
+import { BoosterTrack } from '../../physics/booster-recovery.js';
 import { getBody, latLonFromInertial } from '../../physics/bodies.js';
 import { elementsFromState } from '../../physics/orbital.js';
 import { orbitResultText } from './orbit-goal.js';
@@ -142,7 +143,7 @@ export function debrisReport(record, { horizon = 10800 } = {}) {
   for (const s of seps) {
     const d = s.debris; if (!d) continue;
     const body = getBody(d.body);
-    const tr = new DebrisTrack(d);
+    const tr = new (d.recovery ? BoosterTrack : DebrisTrack)(d);   // a recovered booster: its landing point, not a ballistic impact
     const st0 = tr.stateAt(s.t);
     const st = tr.stateAt(s.t + horizon);
     const row = { group: s.group, label: d.label, mass: d.mass, tSep: s.t, altSep: st0?.alt ?? null, impact: null, orbit: null };

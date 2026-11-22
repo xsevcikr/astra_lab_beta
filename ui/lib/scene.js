@@ -893,7 +893,7 @@ export class SceneView {
     for (const tr of deb.tracks) {
       if (tr.reattachedAt != null && deb.t >= tr.reattachedAt) continue;
       const st = tr.stateAt(deb.t); if (!st) continue;
-      if (st.impact && deb.t - st.impact.t > 90) continue;              // wreck disappears from the view after 90 s
+      if (st.impact && !st.impact.landed && deb.t - st.impact.t > 90) continue;   // wreck disappears from the view after 90 s (a landed booster stays)
       let rel = V3.sub(st.r, pos); let qd = st.q;
       const d = tr.d;
       if (d.companion && ctx.choreo?.id === 'docking' && ctx.q) {   // final approach and docking: the command module glides in nose to nose with the lunar module (scripted playback)

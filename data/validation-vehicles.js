@@ -199,6 +199,41 @@ const F9_ROWS = [
   row('s1CutoffAlt', 'MECO altitude (context only)', 's1CutoffAlt', 80e3, 'm', null, 'trajectory', 'SpaceX CRS-4 press kit: "Falcon 9 is 80 kilometers high" at MECO. This was the older Falcon 9 v1.1, so it is shown for context and not graded.', SRC_CRS4),
   row('s1CutoffMach', 'MECO speed in Mach (context only)', 's1CutoffMach', 10, '', null, 'trajectory', 'Same press kit: "traveling at 10 times the speed of sound" (v1.1; context only, not graded).', SRC_CRS4),
 ];
+// ---- Falcon 9 first-stage return (opt-in recovery variants, 2.9) ---------------------------------------------------
+// Published inputs: droneship distance, payload, engine counts per burn, the entry-burn altitude band, the separation-to-boostback gap.
+// ESTIMATES (not published, labelled): recovery reserve, drag coefficient, grid-fin L/D, entry-burn end speed, landing-burn ignition margin.
+const SRC_CRS12 = 'https://spaceflightnow.com/2017/08/13/timeline-for-spacexs-next-station-cargo-launch/';
+const SRC_F9LT = 'https://en.wikipedia.org/wiki/Falcon_9_first-stage_landing_tests';
+const DRAGON1 = 'https://en.wikipedia.org/wiki/SpaceX_Dragon_1';
+const F9_BOOSTER = {
+  entryAlt: 70e3, entryEndAlt: 40e3,               // published: "reentry burn (from approximately 70 to 40 km altitude)" (SRC_F9LT)
+  entryEngines: 3, boostbackEngines: 3,            // published: "only three of the nine engines were used" for boost-back, reentry and landing tests (SRC_F9LT)
+  landingEngines: 1,                               // published: landing burn "with only the first stage's center Merlin 1D engine firing" (SRC_CRS12)
+  entryEndSpeed: 1000,                             // ESTIMATE: entry burn ends at 1,000 m/s air-relative speed (or at 40 km)
+  cd: 1.0, ld: 0.2, finGainM: 2000,                // ESTIMATES: engines-first drag coefficient on the 3.7 m base, grid-fin lift-to-drag, steering gain
+  landingIgnition: 0.75, touchdownSpeed: 1,        // ESTIMATES: landing burn lit when 75 % of one engine is needed; aimed touchdown 1 m/s
+};
+const F9_RECOVERY = {
+  asds: {
+    label: 'Droneship landing (Starlink, 3 June 2020)', reserve: 0.05, payloadKg: 60 * 260,   // payload published: 60 satellites of about 260 kg (SRC_F9TL); reserve ESTIMATE
+    booster: { ...F9_BOOSTER, boostback: true, boostbackDelay: 13, downrangeKm: 630 },  // published: drone ship "nearly 400 miles (630 kilometers) northeast" (SRC_F9TL). The timeline lists no boostback; the model needs a short aiming burn (see KNOWN-LIMITATIONS)
+    rows: [
+      row('s1CutoffT', 'MECO time', 's1CutoffT', 152, 's', FL, 'trajectory', 'Starlink timeline: MECO T+0:02:32', SRC_F9TL),
+      row('entryEndT', 'Entry burn complete', 'entryEndT', 424, 's', FL, 'trajectory', 'Same timeline: Stage 1 Entry Burn Complete T+0:07:04', SRC_F9TL),
+      row('landingT', 'First-stage landing on the drone ship', 'landingT', 522, 's', FL, 'trajectory', 'Same timeline: Stage 1 Landing T+0:08:42', SRC_F9TL),
+    ],
+  },
+  rtls: {
+    label: 'Return to launch site (CRS-12, 14 August 2017)', reserve: 0.12, payloadKg: 4200 + 6400 * LBF / G0,   // ESTIMATE: Dragon 1 dry mass 4,200 kg (DRAGON1) + "around 6,400 pounds" of cargo (SRC_CRS12); trunk not included
+    booster: { ...F9_BOOSTER, boostback: true, boostbackDelay: 13, downrangeKm: 0 },     // published: separation T+2:28, boost-back T+2:41 (SRC_CRS12); lands at the launch site (LZ-1 is 15 km from the pad: not modelled)
+    rows: [
+      row('s1CutoffT', 'MECO time', 's1CutoffT', 145, 's', FL, 'trajectory', 'CRS-12 timeline: MECO T+0:02:25', SRC_CRS12),
+      row('boostbackStartT', 'Boost-back burn begins', 'boostbackStartT', 161, 's', FL, 'trajectory', 'Same timeline: T+2 min 41 s. The model starts it 13 s after separation, as published, so this mainly checks MECO.', SRC_CRS12),
+      row('entryStartT', 'Entry burn begins', 'entryStartT', 369, 's', FL, 'trajectory', 'Same timeline: T+6 min 9 s', SRC_CRS12),
+      row('landingT', 'First-stage landing at Landing Zone 1', 'landingT', 463, 's', FL, 'trajectory', 'Same timeline: T+7 min 43 s', SRC_CRS12),
+    ],
+  },
+};
 const EL_ROWS = [
   row('liftoffMass', 'Liftoff mass', 'liftoffMass', 13000, 'kg', IN, 'build', 'Electron Payload User Guide 7.0: "Liftoff mass 13,000 kg"', SRC_ELEC_PUG, 'Includes the 200 kg payload. The stage propellant mass is derived from this number (not published).'),
   row('liftoffThrust', 'Liftoff thrust (sea level)', 'liftoffThrust', 224.3e3, 'N', IN, 'build', 'Electron: first stage thrust "224.3 kN" at sea level', SRC_ELEC_WIKI),
@@ -444,7 +479,7 @@ export const VALIDATION_VEHICLES = [
     dataSource: 'estimated',
   },
   {
-    id: 'falcon-9', name: 'Falcon 9 Full Thrust (v1.2)', short: 'Falcon 9', build: buildFalcon9, rows: F9_ROWS,
+    id: 'falcon-9', name: 'Falcon 9 Full Thrust (v1.2)', short: 'Falcon 9', build: buildFalcon9, rows: F9_ROWS, recovery: F9_RECOVERY,
     flight: { altitude: 200e3, insertion: 'direct', kickAngle: 3, kickAlt: 150, stageDelays: { stage2: 11 }, maxTime: 1000, site: 'cape', pitch: [[0,90],[10,90],[20,82],[40,62],[60,37.5],[80,35],[100,38],[120,37],[140,36],[152,39],[165,35],[200,28],[250,20],[300,17],[350,13],[400,10],[450,6],[500,3]] }, // re-fitted in 2.0 for the corrected fairing height
     pitchProgram: { knots: [0, 10, 20, 40, 60, 80, 100, 120, 140, 152, 165, 200, 250, 300, 350, 400, 450, 500], values: [90, 90, 80, 60, 40, 39, 38, 37, 36, 35, 33, 28, 20, 17, 13, 10, 6, 3], freeFrom: 2 },
     pitchLabel: 'Pitch programme FITTED to reach a 200 km orbit (not published data).',
@@ -456,7 +491,7 @@ export const VALIDATION_VEHICLES = [
       'The payload is the published maximum to low Earth orbit; the source gives no altitude, so 200 km circular is assumed.',
       ...COMMON_ASSUMPTIONS,
     ],
-    simplified: ['The first stage is not recovered or reflown; no landing burns.', 'The pitch table is fitted for the 22.8 t payload only; the published maximum payload (22,800 kg expendable) is the load it is flown with, so lighter or heavier loads are not validated.', ...COMMON_SIMPLIFIED],
+    simplified: ['The validation flight is expendable; first-stage recovery is an opt-in variant (recovery: rtls / asds) with its own rows.', 'The pitch table is fitted for the 22.8 t payload only; the published maximum payload (22,800 kg expendable) is the load it is flown with, so lighter or heavier loads are not validated.', ...COMMON_SIMPLIFIED],
     dataSource: 'estimated',
   },
   {

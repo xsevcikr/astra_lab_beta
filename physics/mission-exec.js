@@ -131,8 +131,11 @@ export class MissionExecutor {
       case 'THROTTLE': fv.setThrottle(a.engine ? { engine: a.engine } : a.group ? { group: a.group } : null, a.value ?? 1); res.message = `Throttle set to ${(100 * (a.value ?? 1)).toFixed(0)}%`; break;
       case 'SEPARATE': {
         const groups = a.groups ?? [a.group];
-        const spec = fv.debrisSpec(new Set(groups)); let n = 0; for (const g of groups) n += fv.separate(g);
-        s.onSeparation(groups.join('+'), spec, { companion: !!a.companion, push: a.push }); res.message = `Separated ${groups.join(' + ')} (${n} components discarded)`; break;
+        const spec = fv.debrisSpec(new Set(groups));
+        // opt-in booster recovery: the stage keeps its engine data and remaining propellant and is flown back (physics/booster-recovery.js)
+        const recovery = a.recovery ? { ...a.recovery, engine: fv.def.components.find((c) => c.kind === 'engine' && c.group === groups[0]), prop: fv.groupPropellant(groups[0]).left } : undefined;
+        let n = 0; for (const g of groups) n += fv.separate(g);
+        s.onSeparation(groups.join('+'), spec, { companion: !!a.companion, push: a.push, ...(recovery ? { recovery } : {}) }); res.message = `Separated ${groups.join(' + ')} (${n} components discarded)`; break;
       }
       case 'UNDOCK': {
         // the command/service module backs away and stays in orbit as a companion; the lunar module (now upside down relative to the old stack axis) is flown on its own
