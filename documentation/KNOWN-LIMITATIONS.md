@@ -145,3 +145,11 @@ Read this before you rely on any number. ASTRA LAB is a simplified engineering l
 * The entry is steered by the same simple g-target bank law as Apollo 11, not Curiosity's range-control guidance with bank reversals; the deceleration peak is therefore 8.4 g instead of 12.6 g. Four of 11 graded rows miss their band (peak deceleration, parachute height, parachute opening load, heat-shield separation time); see VALIDATION.md.
 * Assumed (no source used): heat shield 385 kg, parachute drag coefficient 0.6 on 21.5 m with a 2 s inflation, heat-shield separation at Mach 0.8, engine Isp 220 s, the descent stage's attitude torque (the real stage steers by throttling its engines), the wheels' 1 m/s touchdown rating.
 * Perseverance (2021) is not validated: its timeline and mass data were not gathered.
+
+## Added in 2.9: NRLMSISE-00 (opt-in)
+* `environment.atmosphere: 'msis'` needs space weather as input. The app is offline and has no file of historical F10.7/Ap, so a whole run uses one constant F10.7, 81-day F10.7 and daily Ap (the 3-hour Ap history mode is in the port but not wired to the simulator). Real storms last hours to days.
+* Latitude is geocentric (the simulator's Earth is a sphere). Longitude comes from the Earth rotation angle, local solar time from the hour angle of the simulator's Sun (refreshed every 10 minutes, 0.04 deg). The epoch seconds are taken as UTC for day of year and UT (about 64 s off; negligible).
+* Earth only, and only when chosen; Mars keeps its curve fit. Above 1000 km the density is zero. The speed of sound uses gamma = 1.4 at all heights.
+* With a sounding or the warm tropical day: the table is used below its top, blended into NRLMSISE-00 over the next 20 km (density and pressure geometrically, temperature linearly), NRLMSISE-00 alone above. Jettisoned hardware ignores the sounding and uses NRLMSISE-00 at all heights (with the model off it likewise uses plain US76).
+* Speed: one NRLMSISE-00 evaluation costs about 30 microseconds, so long coasts and debris tracks run several times slower with the model on (a launch to orbit: about 10 s instead of 6 s).
+* ISS decay check: 127 m/day for a ballistic coefficient of 140 kg/m^2 at moderate activity is inside the commonly quoted 50-150 m/day; real ISS decay also depends on attitude and solar-array angle, which are not modelled.
