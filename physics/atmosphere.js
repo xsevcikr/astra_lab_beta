@@ -4,6 +4,7 @@
 //          'exponential' - isothermal-scale-height model: rho = rho0 * exp(-h/H)
 //          'none'   - vacuum
 import { R_GAS } from './constants.js';
+import { gtd7d } from './nrlmsise00.js';
 
 const US76_LAYERS = [
   // base geopotential altitude [m], base T [K], lapse rate [K/m], base pressure [Pa]
@@ -66,7 +67,7 @@ function profileModel(Tkm, p0) {
   const Tat = (k) => { const i = Math.max(0, Math.min(top - 1, Math.floor(k))); return Tkm[i] + (Tkm[i + 1] - Tkm[i]) * (k - i); };
   const P = [p0]; for (let k = 1; k <= top * 10; k++) P.push(P[k - 1] * Math.exp((-g0 * 100) / (R * Tat((k - 0.5) / 10))));
   const stdTop = us76((R0_US76 * top * 1000) / (R0_US76 - top * 1000)), kTop = P[top * 10] / stdTop.p, fade = 20;
-  return (h) => {
+  return Object.assign((h) => {
     const std = us76(h), H = Math.max(0, (R0_US76 * h) / (R0_US76 + h)), km = H / 1000;
     if (km >= top + fade) return std;
     let T, p;
@@ -74,7 +75,7 @@ function profileModel(Tkm, p0) {
     else { p = std.p * (1 + (kTop - 1) * Math.max(0, 1 - (km - top) / fade)); T = std.T; }
     const rho = p / (R * T);
     return { T, p, rho, a: Math.sqrt(1.4 * R * T), gamma: 1.4, R };
-  };
+  }, { top: top * 1000 });   // 2.9: top of the table [m], where NRLMSISE-00 takes over when it is on
 }
 let TROPICAL_Q = null;
 function tropical(h) { return (TROPICAL_Q ??= profileModel(TROPICAL_T, 101325))(h); }
@@ -109,7 +110,8 @@ export class Atmosphere {
     this.model = this.cfg.model || 'none';
     if (this.cfg.profile === 'sounding' && this.cfg.sounding) this._snd = soundingModel(this.cfg.sounding);
     this.height = this.cfg.height ?? (this.model === 'none' ? 0 : 200000); // altitude above which density is treated as 0 (also the 'is this a stable orbit' limit)
-    this.dragHeight = this.cfg.dragHeight ?? this.height;                    // 2.7: altitude to which drag is still computed (Earth: 1000 km, so low orbits decay)
+    this.dragHeight = this.cfg.dragHeight ?? this.height;
+    this.profileTop = (this._snd ?? (this.cfg.profile === 'tropical' && this.model === 'us76' ? (TROPICAL_Q ??= profileModel(TROPICAL_T, 101325)) : null))?.top ?? 0;   // 2.9: m, 0 = no day profile                    // 2.7: altitude to which drag is still computed (Earth: 1000 km, so low orbits decay)
     if (this.model === 'exponential') {
       const c = this.cfg;
       this.rho0 = c.rho0; this.H = c.scaleHeight; this.T0 = c.T0 ?? 250; this.gamma = c.gamma ?? 1.4; this.Rg = c.R ?? 287;
@@ -131,3 +133,42 @@ export class Atmosphere {
   density(alt) { return this.model === 'none' ? 0 : this.query(alt).rho; }
 }
 export const universalGas = R_GAS;
+
+// 2.9: opt-in NRLMSISE-00 for the Earth (environment.atmosphere = 'msis'). Space weather is an input: the app is offline, so values come
+// from presets or the user (observed F10.7 and Ap: NOAA SWPC, https://www.swpc.noaa.gov).
+export const SPACE_WEATHER_PRESETS = {
+  quiet: { f107: 70, f107a: 70, ap: 4 },
+  moderate: { f107: 150, f107a: 150, ap: 15 },
+  active: { f107: 250, f107a: 250, ap: 50 },
+  storm: { f107: 250, f107a: 250, ap: 200 },
+};
+export const MSIS_TOP = 1000000;   // m: drag is evaluated up to here when the model is on (the Earth's dragHeight)
+export const PROFILE_BLEND = 20000; // m: above the top of a sounding / tropical table the air blends into NRLMSISE-00 over this height
+/** environment.spaceWeather -> {f107, f107a, ap}: a preset name, or an object (missing values from the moderate preset). */
+export function resolveSpaceWeather(sw) {
+  const base = SPACE_WEATHER_PRESETS[typeof sw === 'string' ? sw : sw?.preset] ?? SPACE_WEATHER_PRESETS.moderate;
+  const o = sw && typeof sw === 'object' ? sw : {}, num = (v, d) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : d);
+  return { f107: num(o.f107, base.f107), f107a: num(o.f107a, base.f107a), ap: num(o.ap, base.ap) };
+}
+const J2000_MS = Date.UTC(2000, 0, 1, 12), _day = { k: NaN, doy: 0 };
+/**
+ * NRLMSISE-00 at altitude alt [m], latitude/longitude [rad], local solar time [h], tAbs [s from J2000, treated as UTC]
+ * and space weather {f107, f107a, ap}. Returns the usual {T, p, rho, a, gamma, R} in SI; rho includes anomalous oxygen (GTD7D,
+ * the drag density). R follows from the mean molar mass, so p = rho R T holds.
+ */
+export function msisQuery(alt, lat, lon, lst, tAbs, sw) {
+  // TODO(merge onto main c5c2b7a): the sim epoch there is TDB seconds after J2000; convert tAbs to UTC with physics/time.js here
+  // (not on this branch's base, so tAbs is taken as UTC: ~64 s off, negligible for day of year and UT).
+  const ms = J2000_MS + tAbs * 1000, day = Math.floor(ms / 86400000), sec = (ms - day * 86400000) / 1000;
+  if (day !== _day.k) { const d = new Date(day * 86400000); _day.k = day; _day.doy = day - Date.UTC(d.getUTCFullYear(), 0, 1) / 86400000 + 1; }
+  const doy = _day.doy;
+  const o = gtd7d({ doy, sec, alt: Math.max(alt, 0) / 1000, g_lat: lat * 180 / Math.PI, g_long: lon * 180 / Math.PI, lst, f107A: sw.f107a, f107: sw.f107, ap: sw.ap });
+  const n = o.d[0] + o.d[1] + o.d[2] + o.d[3] + o.d[4] + o.d[6] + o.d[7] + o.d[8];   // cm^-3
+  const T = o.t[1], rho = o.d[5] * 1000, p = n * 1e6 * 1.380649e-23 * T, R = p / (rho * T), gamma = 1.4;
+  return { T, p, rho, a: Math.sqrt(gamma * R * T), gamma, R };
+}
+/** Blend two atmosphere samples: weight w of b (0..1); density and pressure geometrically, temperature linearly. */
+export function blendAtm(a, b, w) {
+  const T = a.T + (b.T - a.T) * w, p = a.p ** (1 - w) * b.p ** w, rho = a.rho ** (1 - w) * b.rho ** w, R = p / (rho * T);
+  return { T, p, rho, a: Math.sqrt(1.4 * R * T), gamma: 1.4, R };
+}

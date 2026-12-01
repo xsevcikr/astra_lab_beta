@@ -6,8 +6,8 @@
 import { G0, SIGMA } from './constants.js';
 import { add, sub, scale, dot, cross, len, norm, clamp, qMul, qConj, qNormalize, qRotate, qFromXAxis, qFromTwoVectors, qFromAxisAngle, angleBetween, madd } from './vec.js';
 import { rk4Step, makeRk4Work } from './integrator.js';
-import { getBody, bodyStateRelParent, bodyStateAbs, fromRoot, toRoot, convertFrame, rotationAngle, surfacePointInertial, corotationVelocity, latLonFromInertial, localFrame, sunDirection, solarFlux, listBodies } from './bodies.js';
-import { Atmosphere } from './atmosphere.js';
+import { getBody, bodyStateRelParent, bodyStateAbs, fromRoot, toRoot, convertFrame, rotationAngle, surfacePointInertial, corotationVelocity, latLonFromInertial, localFrame, sunDirection, solarFlux, listBodies, msisAtPosition } from './bodies.js';
+import { Atmosphere, resolveSpaceWeather, blendAtm, MSIS_TOP, PROFILE_BLEND } from './atmosphere.js';
 import { elementsFromState, circularOrbitState, circularSpeed } from './orbital.js';
 import { ispAtPressure } from './propulsion.js';
 import { zonalAccel, thirdBodies, thirdBodyAccel } from './gravity.js';
@@ -60,6 +60,7 @@ export class Simulation {
     // 2.1 environment: wind and air-density scaling (both off by default, so existing results do not change)
     const wd = this.env.wind, dsc = Number(this.env.densityScale);
     this._densityScale = Number.isFinite(dsc) && dsc > 0 ? dsc : 1;
+    this._msis = this.env.atmosphere === 'msis' ? resolveSpaceWeather(this.env.spaceWeather) : null;   // 2.9: NRLMSISE-00 for the Earth up to 1000 km, opt-in
     this._wind = wd && Number(wd.speed) ? (() => {
       const rr = makeRngLocal(wd.seed ?? 1), toDeg = ((wd.fromDeg ?? 270) + 180) * DEG;                    // direction the wind blows TOWARD
       return { speed: Number(wd.speed), te: Math.sin(toDeg), tn: Math.cos(toDeg), gust: Math.max(0, Math.min(1, wd.gustFraction ?? 0.25)), ph: [rr() * 6.283, rr() * 6.283],
@@ -174,6 +175,7 @@ export class Simulation {
   warn(code, message, data = {}) { this.warnings.push({ t: this.t, code, message, data }); }
   onSeparation(group, spec = null, opts = {}) {
     const entry = { t: this.t, group };
+    if (spec && this._msis && this.primary.id === 'earth') opts = { ...opts, atm: { model: 'msis', epoch: this.env.epoch, ...this._msis } };
     if (spec) {
       // the jettisoned hardware keeps flying: remember its state so that it can be propagated and drawn (physics/debris.js)
       entry.debris = makeDebris(spec, { t: this.t, body: this.primary.id, r: [this.y[0], this.y[1], this.y[2]], v: [this.y[3], this.y[4], this.y[5]], q: [this.y[6], this.y[7], this.y[8], this.y[9]] }, group, opts);
@@ -316,6 +318,16 @@ export class Simulation {
     return [sp * (te * ex + tn * nx), sp * (te * ey + tn * ny), sp * (te * ez + tn * nz)];
   }
 
+  /** 2.9: Earth air at (x, y, z), altitude alt, mission time tSim with NRLMSISE-00 on: a sounding / tropical table below its top, blended into
+   *  NRLMSISE-00 over PROFILE_BLEND above it, NRLMSISE-00 alone higher up; null above MSIS_TOP. */
+  _msisAt(x, y, z, alt, tSim) {
+    if (alt >= MSIS_TOP) return null;
+    const am = this.primary.atmosphereModel, top = am.profileTop;
+    if (top && alt <= top) return am.query(alt);
+    const m = msisAtPosition([x, y, z], this.env.epoch + tSim, this._msis);
+    return top && alt < top + PROFILE_BLEND ? blendAtm(am.query(alt), m, (alt - top) / PROFILE_BLEND) : m;
+  }
+
   _evalForces(tau, y, out, _unused) {
     const c = this._ctx;
     const P = this.primary;
@@ -333,7 +345,8 @@ export class Simulation {
     const alt = rm - P.radius;
     const atmM = P.atmosphereModel;
     let rho = 0, aSound = 300, pAmb = 0, Tamb = 0;
-    if (atmM.hasAtmosphere && alt < atmM.dragHeight) { const a = atmM.query(alt); rho = a.rho; aSound = a.a; pAmb = a.p; Tamb = a.T; }
+    if (this._msis && P.id === 'earth') { const a = this._msisAt(rx, ry, rz, alt, this.t + tau); if (a) { rho = a.rho; aSound = a.a; pAmb = a.p; Tamb = a.T; } }
+    else if (atmM.hasAtmosphere && alt < atmM.dragHeight) { const a = atmM.query(alt); rho = a.rho; aSound = a.a; pAmb = a.p; Tamb = a.T; }
     const om = P.omega;
     let vax = y[3] + om * ry, vay = y[4] - om * rx, vaz = y[5];
     if (rho > 0) {
@@ -494,7 +507,7 @@ export class Simulation {
     const y = this.y;
     const r = [y[0], y[1], y[2]];
     const alt = len(r) - P.radius;
-    const pAmb = P.atmosphereModel.hasAtmosphere && alt < P.atmosphereModel.dragHeight ? P.atmosphereModel.query(alt).p : 0;
+    const pAmb = this._msis && P.id === 'earth' ? (this._msisAt(r[0], r[1], r[2], alt, this.t)?.p ?? 0) : P.atmosphereModel.hasAtmosphere && alt < P.atmosphereModel.dragHeight ? P.atmosphereModel.query(alt).p : 0;
     // engines: spool, feed, thrust clusters
     let TgVac = 0, TgLoss = 0, TfVac = 0, TfLoss = 0, mdotTot = 0, xgW = 0, gimbalW = 0;
     let ispSum = 0, ispW = 0, thrustAnyOn = false, avgThr = 0, nOn = 0;
@@ -811,8 +824,9 @@ export class Simulation {
         }
         // 2.7 drag in the long coast steps: free-molecular flow, Cd 2.2 on the cross-section facing the flow (end-on area Sref). Without it every orbit lasted forever.
         const Pm = this.primary, am = Pm.atmosphereModel;
-        if (dragOn && rr - Pm.radius < am.dragHeight) {
-          const rho = am.density(rr - Pm.radius) * this._densityScale;
+        const msis = this._msis && Pm.id === 'earth';
+        if (dragOn && rr - Pm.radius < (msis ? MSIS_TOP : am.dragHeight)) {
+          const rho = (msis ? this._msisAt(yy[0], yy[1], yy[2], rr - Pm.radius, tt)?.rho ?? 0 : am.density(rr - Pm.radius)) * this._densityScale;
           if (rho > 0) {
             const vx = yy[3] + Pm.omega * yy[1], vy = yy[4] - Pm.omega * yy[0], vz = yy[5], vm = Math.hypot(vx, vy, vz), kd = -0.5 * rho * vm * dragCdA / mAvg;
             dy[3] += kd * vx; dy[4] += kd * vy; dy[5] += kd * vz;
@@ -881,7 +895,7 @@ export class Simulation {
     const pos = surfacePointInertial(P.id, this.pad.lat, this.pad.lon, this.env.epoch + tNew, P.radius + h);
     const up = norm(pos);
     // available thrust along local vertical at sea-level pressure (pad)
-    const pAmb = P.atmosphereModel.hasAtmosphere ? P.atmosphereModel.query(h).p : 0;
+    const pAmb = this._msis && P.id === 'earth' ? (this._msisAt(pos[0], pos[1], pos[2], h, tNew)?.p ?? 0) : P.atmosphereModel.hasAtmosphere ? P.atmosphereModel.query(h).p : 0;
     const pf = clamp(pAmb / 101325, 0, 1);
     const T = Math.max(ctx.TgVac - pf * ctx.TgLoss, 0) + Math.max(ctx.TfVac - pf * ctx.TfLoss, 0);
     const m = ctx.m0 - ctx.mdot * dt;
