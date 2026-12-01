@@ -7,6 +7,9 @@ import { parseOrbitState } from '../../src/core/ccsds.js';
 import { LAUNCH_SITES, listBodies } from '../../physics/bodies.js';
 import { CONDITION_TYPES, ACTION_TYPES } from '../../physics/mission-exec.js';
 import { gloss } from '../lib/glossary.js';
+import { openMeteoUrl, parseOpenMeteo, weatherHour } from '../../src/core/weather.js';
+import { evaluateLaunchWeather, DEFAULT_LIMITS, LIMIT_INFO } from '../../src/core/launch-rules.js';
+import { epochToDate } from '../../physics/mission-design.js';
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const KM = new Set(['altitude', 'radarAltitude', 'apoapsis', 'periapsis']);
@@ -210,7 +213,8 @@ export default {
           h('div', { class: 'muted', style: { fontSize: '12px' } }, 'Real launch-day weather: load a weather-balloon sounding (University of Wyoming "Text: List" or a CSV with height_m, temp_c, wind_ms, from_deg). It replaces the standard atmosphere and the simple wind for every flight of this project.'),
           h('div', { class: 'row' }, h('button', { class: 'btn small', id: 'sounding-import', onclick: importSounding }, 'Load a sounding file…'),
             env.sounding ? h('button', { class: 'btn small', id: 'sounding-clear', onclick: () => { delete env.sounding; commit('Remove the sounding'); } }, 'Remove it') : null),
-          env.sounding ? h('div', { id: 'sounding-info', style: { fontSize: '12.5px' } }, describeSounding(env.sounding)) : null),
+          env.sounding ? h('div', { id: 'sounding-info', style: { fontSize: '12.5px' } }, describeSounding(env.sounding)) : null,
+          realWeather(env)),
         h('div', { class: 'row' },
           h('label', { class: 'field' }, 'Air density', numberInput({ value: Math.round((env.densityScale ?? 1) * 100), min: 50, max: 150, step: 1, unit: '% of standard', width: '90px', onchange: (x) => { env.densityScale = Math.max(0.5, Math.min(1.5, x / 100)); commit('Change air density'); } })),
           h('label', { class: 'row', style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap' } }, h('input', { type: 'checkbox', id: 'env-tropical', checked: env.atmosphereProfile === 'tropical', onchange: (e) => { if (e.target.checked) env.atmosphereProfile = 'tropical'; else delete env.atmosphereProfile; commit('Change air profile'); } }), h('span', null, 'Warm tropical day (Florida summer air instead of the standard atmosphere; Earth only)')),
@@ -221,6 +225,47 @@ export default {
           h('label', { class: 'row', style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap' } }, h('input', { type: 'checkbox', id: 'env-heating', checked: !!st.heating, onchange: (e) => { st.heating = e.target.checked; commit('Change detailed heating'); } }), h('span', null, 'Detailed heating (hot-gas radiation in fast entries, heat-shield burn-through, fin edges that overheat)')),
           h('label', { class: 'row', style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap' } }, h('input', { type: 'checkbox', id: 'env-pogo', checked: !!st.pogo, onchange: (e) => { st.pogo = e.target.checked; commit('Change pogo'); } }), h('span', null, 'Pogo (the rocket shakes along its length when the structure and the fuel lines drive each other)')),
           h('label', { class: 'row', style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap' } }, h('input', { type: 'checkbox', id: 'env-gnc', checked: !!st.gnc, onchange: (e) => { st.gnc = e.target.checked; commit('Change flight computer'); } }), h('span', null, 'Real flight computer (sampled control, drifting gyros, a gimbal motor that takes time to move)'))));
+    }
+    // 2.9: opt-in real weather (Open-Meteo) stored as the project's sounding, and the launch weather GO / CAUTION / NO-GO (src/core/launch-rules.js)
+    function realWeather(env) {
+      const epoch = P().mission?.environment?.epoch ?? env.epoch;   // the mission's own launch date wins, as in the simulation
+      const { hour, fromMission } = weatherHour(epoch ? epochToDate(epoch) : null);
+      const W = env.sounding, ev = evaluateLaunchWeather(env, P().vehicle?.launchLimits);
+      return h('div', { class: 'col', id: 'real-weather' },
+        h('div', { class: 'row' },
+          h('button', { class: 'btn small', id: 'wx-fetch', disabled: env.body !== 'earth', title: env.body !== 'earth' ? 'Only for launch sites on Earth' : '', onclick: () => fetchWeather(env, hour) }, 'Get real weather (online)…'),
+          h('span', { class: 'muted', id: 'wx-time', style: { fontSize: '12px' } }, `Open-Meteo forecast for ${hour.replace('T', ' ')} UTC ${fromMission ? "(the mission's launch date)" : "(the mission's launch date is not within the forecast range, so the current hour)"}.`)),
+        W?.source ? h('div', { class: 'muted', id: 'wx-source', style: { fontSize: '12px' } }, `Stored: ${W.source}, valid ${W.validTime}, fetched ${W.fetchedAt}. Flights use these stored numbers, not the network.`) : null,
+        W ? h('label', { class: 'field' }, 'Lightning within 10 nmi in the last 30 min', select([['', 'Not known'], ['no', 'No'], ['yes', 'Yes']], W.lightning30min === true ? 'yes' : W.lightning30min === false ? 'no' : '', (x) => { if (x) W.lightning30min = x === 'yes'; else delete W.lightning30min; commit('Change lightning observation'); })) : null,
+        ev.status === 'na' ? null : launchRulesView(ev));
+    }
+    async function fetchWeather(env, hour) {
+      let u; try { u = openMeteoUrl({ lat: env.site.lat, lon: env.site.lon, time: hour + 'Z' }); } catch (e) { return toast(e.message, 'bad'); }
+      if (!app.settings.weatherConsent) {
+        const ok = await new Promise((res) => modal({ title: 'Get real weather from the internet?', body: h('div', { class: 'col' }, h('p', null, 'ASTRA LAB works offline. This sends ONE request to Open-Meteo (a free weather service). Only the launch site’s latitude and longitude and the launch hour are sent; nothing about you or your project. This is the exact address:'), h('pre', { class: 'mono', id: 'wx-consent-url', style: { whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: '11px' } }, u), h('p', { class: 'muted' }, 'The answer is stored in the project as its sounding (it replaces a loaded sounding file), so later flights use the stored numbers without the network.')),
+          buttons: [{ label: 'Cancel', onClick: () => res(false) }, { label: 'Send the request', primary: true, onClick: () => res(true) }] }));
+        if (!ok) return;
+        app.settings.weatherConsent = true; app.saveSettings();
+      }
+      try {
+        if (!app.bridge?.weatherFetch) throw new Error('this needs the desktop app');   // the browser build has no allow-listed bridge, so it never goes online
+        const r = await app.bridge.weatherFetch(u);
+        let body; try { body = JSON.parse(r.text); } catch { throw new Error(`the service answered ${r.status}`); }
+        const snd = parseOpenMeteo(body, { time: hour + 'Z', url: u });
+        env.sounding = snd; commit('Get real weather');
+        toast(`Real weather stored. ${describeSounding(snd)}`, 'ok', 9000);
+      } catch (e) { toast(`Could not get the weather: ${e.message}`, 'bad', 9000); }
+    }
+    function launchRulesView(ev) {
+      const v = P().vehicle, L = { ...DEFAULT_LIMITS, ...(v?.launchLimits ?? {}) };
+      const lim = (key) => v && LIMIT_INFO[key] ? numberInput({ value: +L[key].toFixed(1), step: 0.1, unit: LIMIT_INFO[key][1], width: '70px', onchange: (x) => { v.launchLimits = { ...(v.launchLimits ?? {}), [key]: x }; commit(`Change launch limit: ${LIMIT_INFO[key][0]}`); } }) : null;
+      const KEYS = { surface_wind: ['surfaceWindPeakMs'], upper_shear: ['shearPerKm'], precipitation: ['precipitationMm'], thick_cloud: ['thickCloudM'], lightning: ['capeJkg'], temperature: ['tempMinC', 'tempMaxC'] };
+      const LABEL = { go: 'GO', caution: 'CAUTION', nogo: 'NO-GO', na: 'no data' };
+      return h('div', { class: 'col', id: 'launch-rules' },
+        h('div', { class: `callout ${{ go: 'ok', caution: 'warn', nogo: 'bad' }[ev.status]}`, id: 'launch-rules-status' }, h('b', null, ev.text)),
+        h('table', null, h('tbody', null, ev.rules.map((r) => h('tr', { 'data-rule': r.id, title: r.source },
+          h('td', null, h('b', null, LABEL[r.status])), h('td', null, h('div', null, r.name), h('div', { class: 'muted', style: { fontSize: '11.5px' } }, r.reason)), h('td', null, (KEYS[r.id] ?? []).map(lim)))))),
+        h('div', { class: 'muted', style: { fontSize: '11.5px' } }, 'Modelled on the NASA / Eastern Range launch commit criteria and typical vehicle limits (hover a row for its source; the shear limit is illustrative). Limits are saved with this vehicle. A prediction only: you can always fly.'));
     }
     function faultEditor(m) {
       m.faults ??= [];

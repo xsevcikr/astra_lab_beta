@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('astra', {
   },
   secrets: { get: (n) => inv('secrets:get', n), set: (n, v) => inv('secrets:set', n, v) },
   aiFetch: (req) => inv('ai:fetch', req),
+  weatherFetch: (url) => inv('weather:fetch', url),
   saveFile: (name, bytes) => inv('file:save', name, bytes),
   openFile: (accept, opts) => inv('file:open', accept, opts),
   printHtml: (html) => inv('print:html', html),

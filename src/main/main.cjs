@@ -65,6 +65,12 @@ async function atomicWrite(file, data) {
   await fsp.rename(tmp, file);
 }
 const MAX_FILE = 400 * 1024 * 1024;
+/** 2.9 weather allow-list: GET https://api.open-meteo.com on the default port, no credentials in the address, nothing else. */
+function weatherUrl(raw) {
+  const u = new URL(String(raw));
+  if (u.protocol !== 'https:' || u.hostname !== 'api.open-meteo.com' || u.port || u.username || u.password) throw new Error('Weather data may only be fetched from https://api.open-meteo.com.');
+  return u;
+}
 function registerIpc() {
   ipcMain.on('astra:paths', (e) => { e.returnValue = { data: DATA_DIR, log: LOG_FILE, platform: process.platform, version: app.getVersion(), electron: process.versions.electron }; });
   ipcMain.handle('storage:exists', async (_e, p) => { try { await fsp.access(resolveInData(p)); return true; } catch { return false; } });
@@ -91,29 +97,37 @@ function registerIpc() {
     return true;
   });
 
-  // ---- network access for the online AI model only: https anywhere, plain http only to this computer
-  ipcMain.handle('ai:fetch', (_e, req) => new Promise((resolve, reject) => {
-    try {
-      const u = new URL(String(req?.url));
-      const local = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(u.hostname);
-      if (!(u.protocol === 'https:' || (u.protocol === 'http:' && local))) throw new Error('Only https:// addresses (or http://localhost) are allowed for the AI service.');
-      const method = String(req.method ?? 'POST').toUpperCase(); if (!['POST', 'GET'].includes(method)) throw new Error('Method not allowed');
-      const r = net.request({ method, url: u.toString(), redirect: 'manual' });
-      for (const [k, v] of Object.entries(req.headers ?? {})) if (typeof v === 'string' && !/^(host|content-length|connection|cookie)$/i.test(k)) r.setHeader(k, v);
-      const timer = setTimeout(() => { r.abort(); reject(new Error('The AI service did not answer in time.')); }, 120000);
-      timer.unref?.();
-      r.on('redirect', (status, m, url) => { try { const nu = new URL(url); const ok = nu.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(nu.hostname); if (ok) r.followRedirect(); else { r.abort(); reject(new Error('Blocked a redirect to an unsafe address.')); } } catch { r.abort(); reject(new Error('Bad redirect')); } });
-      r.on('response', (res) => {
-        const chunks = []; let size = 0;
-        res.on('data', (c) => { size += c.length; if (size > 20 * 1024 * 1024) { r.abort(); clearTimeout(timer); reject(new Error('Response too large')); } else chunks.push(c); });
-        res.on('end', () => { clearTimeout(timer); resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }); });
-        res.on('error', (e) => { clearTimeout(timer); reject(e); });
-      });
-      r.on('error', (e) => { clearTimeout(timer); reject(new Error(`Network error: ${e.message}`)); });
-      if (req.body != null && method !== 'GET') r.write(String(req.body));
-      r.end();
-    } catch (e) { reject(e); }
-  }));
+  // ---- network access: only the optional AI model (https anywhere, plain http only to this computer) and the optional weather fetch
+  // (2.9, https://api.open-meteo.com only). `redirectOk(url)` decides whether a redirect may be followed.
+  const request = (u, { method, headers, body, redirectOk, slow, credentials }) => new Promise((resolve, reject) => {
+    const r = net.request({ method, url: u.toString(), redirect: 'manual', ...(credentials ? { credentials } : {}) });
+    for (const [k, v] of Object.entries(headers ?? {})) if (typeof v === 'string' && !/^(host|content-length|connection|cookie)$/i.test(k)) r.setHeader(k, v);
+    const timer = setTimeout(() => { r.abort(); reject(new Error(slow)); }, 120000);
+    timer.unref?.();
+    r.on('redirect', (status, m, url) => { try { if (redirectOk(new URL(url))) r.followRedirect(); else { r.abort(); reject(new Error('Blocked a redirect to an unsafe address.')); } } catch { r.abort(); reject(new Error('Bad redirect')); } });
+    r.on('response', (res) => {
+      const chunks = []; let size = 0;
+      res.on('data', (c) => { size += c.length; if (size > 20 * 1024 * 1024) { r.abort(); clearTimeout(timer); reject(new Error('Response too large')); } else chunks.push(c); });
+      res.on('end', () => { clearTimeout(timer); resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }); });
+      res.on('error', (e) => { clearTimeout(timer); reject(e); });
+    });
+    r.on('error', (e) => { clearTimeout(timer); reject(new Error(`Network error: ${e.message}`)); });
+    if (body != null && method !== 'GET') r.write(String(body));
+    r.end();
+  });
+  ipcMain.handle('ai:fetch', async (_e, req) => {
+    const u = new URL(String(req?.url));
+    const local = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(u.hostname);
+    if (!(u.protocol === 'https:' || (u.protocol === 'http:' && local))) throw new Error('Only https:// addresses (or http://localhost) are allowed for the AI service.');
+    const method = String(req.method ?? 'POST').toUpperCase(); if (!['POST', 'GET'].includes(method)) throw new Error('Method not allowed');
+    return request(u, { method, headers: req.headers, body: req.body, redirectOk: (nu) => nu.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(nu.hostname), slow: 'The AI service did not answer in time.' });
+  });
+  ipcMain.handle('weather:fetch', async (_e, url) => {
+    const u = weatherUrl(url);
+    log('info', 'weather fetch', u.toString());
+    const ok = (nu) => { try { weatherUrl(nu.toString()); return true; } catch { return false; } };
+    return request(u, { method: 'GET', redirectOk: ok, slow: 'The weather service did not answer in time.', credentials: 'omit' });
+  });
 
   // ---- export files (reports, CSV): the user always chooses the place
   ipcMain.handle('file:save', async (e, name, bytes) => {

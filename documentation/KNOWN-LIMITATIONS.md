@@ -112,6 +112,10 @@ Read this before you rely on any number. ASTRA LAB is a simplified engineering l
 * Soyuz-2.1a was added to Validation (liquid strap-ons modelled at constant average thrust; the page's third-stage numbers disagree with its own burn time by 9%).
 * Real satellite clouds are a fixed map; they do not move or match any date.
 
+## Added in 2.9
+* Real weather (Open-Meteo): a model forecast on 10 pressure levels up to about 20 km plus the ground, not a measured balloon sounding. It is used through the same sounding path, so above the top the standard atmosphere is blended in. Only the Open-Meteo forecast endpoint is allowed, so dates older than about 92 days or more than 16 days ahead fall back to the current hour; there is no historical archive. The desktop app only (the browser build never goes online).
+* Launch weather rules: modelled on the NASA / Eastern Range lightning launch commit criteria and typical vehicle limits, simplified. The 15 m/s per km shear limit is illustrative, not a published vehicle value. Thick cloud is estimated from model cloud cover on pressure levels (only with Open-Meteo data); lightning needs your own observation, CAPE / lightning potential is only a hint. Anvil, debris-cloud, disturbed-weather, field-mill and triggered-lightning rules are not modelled. The rules read the project's environment, not a per-mission override.
+
 ## Added in 2.5
 * Real weather: a balloon sounding replaces the standard atmosphere (temperature) and the simple wind. Pressure comes from the temperature profile by hydrostatic balance, so the ground pressure is the first level's when given. Above the file's top (30 km at most) the standard atmosphere is blended in. Turbulence is a simple gust on top of the measured wind; a sounding is one profile at one time and place, not the wind the rocket actually meets.
 * Second slosh mode: classic cylindrical-tank formulas, but no coupling between tanks and no ring baffles other than the damping value.
