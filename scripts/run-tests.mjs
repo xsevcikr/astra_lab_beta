@@ -10,5 +10,8 @@ const dir = path.join(root, 'tests');
 const files = fs.readdirSync(dir).filter((f) => f.endsWith('.test.js')).sort().map((f) => path.join('tests', f));
 // Several tests have wall-clock budgets (the auto-fixer, guides); one file per CPU core made them time out on an 8-core laptop.
 const jobs = Math.max(1, Math.floor((os.availableParallelism?.() ?? os.cpus().length) / 2));
-const r = spawnSync(process.execPath, ['--test', `--test-concurrency=${jobs}`, ...process.argv.slice(2), ...files], { cwd: root, stdio: 'inherit' });
+// --test-concurrency exists from Node 20.10 / 21.0; Node 18 (still in CI) rejects unknown options and would run no test at all
+const [major, minor] = process.versions.node.split('.').map(Number);
+const concurrency = major > 20 || (major === 20 && minor >= 10) ? [`--test-concurrency=${jobs}`] : [];
+const r = spawnSync(process.execPath, ['--test', ...concurrency, ...process.argv.slice(2), ...files], { cwd: root, stdio: 'inherit' });
 process.exit(r.status ?? 1);
