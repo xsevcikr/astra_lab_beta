@@ -364,3 +364,10 @@ body[data-look] .home-cover { flex: 1 0 auto; min-height: 520px; }
 body[data-look] input[type="checkbox"], body[data-look] input[type="radio"] { border: 1.5px solid color-mix(in srgb, var(--muted) 70%, transparent); background: var(--panel-2); }
 body[data-look] input[type="checkbox"]:checked, body[data-look] input[type="radio"]:checked { background: var(--accent); border-color: var(--accent); }
 body[data-look] input[type="checkbox"] { border-radius: 5px; }
+/* ground-track map (2.9, ui/lib/groundmap.js): Flight data panel + corner map over the 3D view. Bottom-left, lifted above the cockpit strip so they never overlap. */
+.gt-canvas { display: block; width: 100%; aspect-ratio: 2 / 1; height: auto; border-radius: var(--radius-xs); background: var(--stage-bg); }
+body[data-look] .fd-map-panel { margin-top: var(--sp-3); }
+body[data-look] .gt-legend { font-size: var(--fs-xs); margin: var(--sp-2) 0 0; line-height: 1.5; }
+.gt-overlay { position: absolute; left: 10px; bottom: 10px; width: min(280px, 32%); padding: 3px; z-index: 3; pointer-events: none; }
+body[data-look] .gt-overlay { border: 1px solid rgba(148,172,214,.22); border-radius: 10px; background: rgba(8,13,22,.72); box-shadow: 0 8px 30px rgba(0,0,0,.35); backdrop-filter: blur(8px); }
+.cockpit-on .gt-overlay { bottom: 84px; }

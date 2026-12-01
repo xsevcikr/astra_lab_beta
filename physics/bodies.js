@@ -10,7 +10,7 @@
 // setEphemerisModel('kepler'), the two-body Kepler elements below are used (the Moon also has its secular node regression and
 // apsidal advance). The Earth's rotation angle is the IAU Earth rotation angle of UT1 (physics/time.js earthRotationAngle).
 import { DEG, AU, SOLAR_CONSTANT } from './constants.js';
-import { Atmosphere } from './atmosphere.js';
+import { Atmosphere, msisQuery } from './atmosphere.js';
 import { ephemerisState, ephemerisCovers } from './ephemeris.js';
 import { earthRotationAngle } from './time.js';
 
@@ -219,6 +219,18 @@ export function latLonFromInertial(id, r, t) {
   let lon = Math.atan2(r[1], r[0]) - rotationAngle(id, t);
   lon = ((lon + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
   return { lat, lon, r: rr };
+}
+/**
+ * 2.9: NRLMSISE-00 sample at position r in the Earth's equatorial J2000 frame at tAbs [s from J2000], space weather sw = {f107, f107a, ap}.
+ * Longitude from the Earth rotation angle, local solar time from the hour angle of the Sun (12 h under the Sun), day and UT from tAbs.
+ */
+const _sunQ = { k: NaN, ra: 0 };
+export function msisAtPosition(r, tAbs, sw) {
+  const k = Math.floor(tAbs / 600);   // shortcut: Sun direction refreshed every 10 min (0.04 deg of local time), enough for density
+  if (k !== _sunQ.k) { const s = sunDirection('earth', k * 600); _sunQ.k = k; _sunQ.ra = Math.atan2(s[1], s[0]); }
+  const ll = latLonFromInertial('earth', r, tAbs);
+  const lst = (((12 + (Math.atan2(r[1], r[0]) - _sunQ.ra) * 12 / Math.PI) % 24) + 24) % 24;
+  return msisQuery(ll.r - getBody('earth').radius, ll.lat, ll.lon, lst, tAbs, sw);
 }
 /** Local east/north/up unit vectors at inertial position r. */
 export function localFrame(r) {

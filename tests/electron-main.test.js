@@ -25,7 +25,7 @@ const electron = {
   dialog: {}, shell: {}, Menu: { setApplicationMenu() {}, buildFromTemplate: (t) => t },
   session: { defaultSession: { setPermissionRequestHandler() {} } },
   safeStorage: { isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from('enc:' + s), decryptString: (b) => b.toString().replace(/^enc:/, '') },
-  net: { request: (o) => { netRequests.push(o); return { setHeader() {}, on() {}, write() {}, end() {} }; } },
+  net: { request: (o) => { const on = {}; o.req = { on: (ev, fn) => { on[ev] = fn; }, events: on, followed: 0, aborted: 0, setHeader() {}, write() {}, end() {}, followRedirect() { this.followed++; }, abort() { this.aborted++; } }; netRequests.push(o); return o.req; } },
 };
 before(async () => {
   process.env.ASTRA_LAB_DATA = DATA;
@@ -51,6 +51,20 @@ test('disk bridge: reads and writes inside the data folder', async () => {
   const ls = await call('storage:list', 'projects'); assert.deepEqual(ls.map((e) => e.name), ['a']);
   await call('storage:remove', 'projects/a'); assert.equal(await call('storage:exists', 'projects/a/project.json'), false);
   assert.ok(!fs.readdirSync(path.join(DATA, 'projects')).some((f) => f.endsWith('.tmp')));
+});
+test('disk bridge: a briefly locked file (Windows antivirus / indexer, EPERM) is retried; a lasting lock fails cleanly without a .tmp', async () => {
+  const real = fs.promises.rename;
+  const locked = () => Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+  try {
+    let fails = 2;
+    fs.promises.rename = async (...a) => { if (fails-- > 0) throw locked(); return real(...a); };
+    await call('storage:writeText', 'projects/lock/project.json', '{"ok":true}');
+    assert.equal(await call('storage:readText', 'projects/lock/project.json'), '{"ok":true}');
+    fs.promises.rename = async () => { throw locked(); };
+    await assert.rejects(call('storage:writeText', 'projects/lock/project.json', '{"ok":false}'), /EPERM/);
+    assert.equal(await call('storage:readText', 'projects/lock/project.json'), '{"ok":true}', 'the old file is untouched');
+    assert.ok(!fs.readdirSync(path.join(DATA, 'projects', 'lock')).some((f) => f.endsWith('.tmp')), 'no leftover .tmp');
+  } finally { fs.promises.rename = real; }
 });
 test('disk bridge: path traversal, absolute paths and drive letters are rejected', async () => {
   for (const bad of ['../evil.txt', 'projects/../../evil.txt', '/etc/passwd', 'C:\\Windows\\win.ini', 'C:/x', 'a\0b', '..\\x', 'projects/a<b', '']) {
@@ -80,6 +94,19 @@ test('AI network bridge: https and localhost only', async () => {
   call('ai:fetch', { url: 'https://api.anthropic.com/v1/messages', method: 'POST', headers: { 'x-api-key': 'k' }, body: '{}' }).catch(() => {});
   call('ai:fetch', { url: 'http://localhost:11434/v1/chat/completions', method: 'POST', body: '{}' }).catch(() => {});
   assert.equal(netRequests.length, 2);
+});
+test('weather bridge (2.9): only GET https://api.open-meteo.com, no credentials, redirects re-checked', async () => {
+  const before = netRequests.length;
+  for (const bad of ['https://example.com/v1/forecast', 'http://api.open-meteo.com/v1/forecast', 'https://api.open-meteo.com.evil.com/x', 'https://evil.com/?h=api.open-meteo.com', 'https://user:pw@api.open-meteo.com/v1', 'https://api.open-meteo.com:8443/v1', 'https://archive-api.open-meteo.com/v1', 'file:///etc/passwd', 'not a url', 'http://localhost:1/x', undefined]) {
+    await assert.rejects(call('weather:fetch', bad), undefined, String(bad));
+  }
+  assert.equal(netRequests.length, before, 'refused addresses never reach the network');
+  const good = (n) => { const p = call('weather:fetch', `https://api.open-meteo.com:443/v1/forecast?latitude=28.573&longitude=-80.649&n=${n}`); p.catch(() => {}); return netRequests.at(-1); };
+  const o = good(1);
+  assert.equal(netRequests.length, before + 1); assert.equal(o.method, 'GET'); assert.equal(new URL(o.url).hostname, 'api.open-meteo.com'); assert.equal(o.credentials, 'omit'); assert.equal(o.redirect, 'manual');
+  o.req.events.redirect(301, 'GET', 'https://api.open-meteo.com/v1/forecast?x=1'); assert.equal(o.req.followed, 1, 'a redirect on the same host is followed');
+  const p = good(2); p.req.events.redirect(302, 'GET', 'https://evil.example/steal'); assert.equal(p.req.followed, 0); assert.equal(p.req.aborted, 1, 'a redirect elsewhere is refused');
+  const q = good(3); q.req.events.redirect(302, 'GET', 'http://api.open-meteo.com/v1'); assert.equal(q.req.aborted, 1, 'a redirect to plain http is refused');
 });
 test('secret store: encrypted file outside the projects folder, removable', async () => {
   assert.equal(await call('secrets:get', 'ai-api-key'), null);

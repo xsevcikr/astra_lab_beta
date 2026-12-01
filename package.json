@@ -1,7 +1,7 @@
 {
   "name": "astra-lab",
   "productName": "ASTRA LAB",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "description": "ASTRA LAB - aerospace engineering and simulation laboratory (vehicle designer, physics simulator, mission control, AI engineer)",
   "author": "ASTRA LAB",
   "license": "MIT",
@@ -17,6 +17,7 @@
     "demo": "node scripts/run-demo.mjs",
     "serve": "node scripts/serve.mjs",
     "examples": "node scripts/make-examples.mjs",
+    "astra": "node scripts/astra-cli.mjs",
     "test:all": "node scripts/run-tests.mjs && node scripts/run-ui-tests.mjs"
   },
   "dependencies": {

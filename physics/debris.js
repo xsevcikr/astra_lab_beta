@@ -1,7 +1,8 @@
 // Jettisoned stages, fairings and spent hardware keep flying after separation. They do not influence the vehicle any more,
 // so they are propagated on their own (RK4, point-mass gravity of the primary body + aerodynamic drag in the rotating
 // atmosphere) from the state recorded at the separation event. Deterministic: the same event always gives the same track.
-import { getBody, corotationVelocity } from './bodies.js';
+import { getBody, corotationVelocity, msisAtPosition } from './bodies.js';
+import { MSIS_TOP } from './atmosphere.js';
 import { qMul, qFromAxisAngle, qNormalize } from './vec.js';
 
 const DRAG_COEFF = 1.0;          // tumbling bluff body (nominal)
@@ -27,6 +28,7 @@ export function makeDebris(spec, state, groupLabel, opts = {}) {
   // a companion spacecraft (the command/service module after undocking) keeps its attitude: no tumbling, and it can be docked with again
   return {
     ...(opts.companion ? { companion: true } : {}),
+    ...(opts.atm ? { atm: opts.atm } : {}),   // 2.9: {model: 'msis', epoch, f107, f107a, ap} when NRLMSISE-00 is on
     id: `debris:${groupLabel}`, label: groupLabel, groups: spec.groups, t0: state.t, body: state.body, r, v, q: [...q],
     mass: spec.mass, area: spec.area, cd: DRAG_COEFF, cgSolo: spec.cgSolo, tumble: opts.companion ? [0, 0, 0] : TUMBLE,
   };
@@ -45,13 +47,14 @@ export class DebrisTrack {
     this.impact = null;       // {t, r} once the object has hit the surface
     this.beta = d.mass > 0 ? (d.cd * d.area) / d.mass : 0;   // m2/kg
   }
-  _acc(r, v) {
+  _acc(r, v, t) {
     const b = this.body, rr = Math.hypot(r[0], r[1], r[2]), g = -b.mu / (rr * rr * rr);
     let a = [g * r[0], g * r[1], g * r[2]];
     const atm = b.atmosphereModel;
     const alt = rr - b.radius;
-    if (atm?.hasAtmosphere && alt < atm.height && this.beta > 0) {
-      const rho = atm.density(Math.max(alt, 0));
+    const msis = this.d.atm?.model === 'msis' && b.id === 'earth';
+    if (atm?.hasAtmosphere && alt < (msis ? MSIS_TOP : atm.height) && this.beta > 0) {
+      const rho = msis ? msisAtPosition(r, this.d.atm.epoch + t, this.d.atm).rho : atm.density(Math.max(alt, 0));
       const cv = corotationVelocity(b.id, r);
       const vr = [v[0] - cv[0], v[1] - cv[1], v[2] - cv[2]];
       const sp = Math.hypot(vr[0], vr[1], vr[2]);
@@ -60,14 +63,14 @@ export class DebrisTrack {
     }
     return a;
   }
-  _step(r, v, dt) {
-    const a1 = this._acc(r, v);
+  _step(r, v, dt, t = 0) {
+    const a1 = this._acc(r, v, t);
     const r2 = r.map((x, i) => x + v[i] * dt / 2), v2 = v.map((x, i) => x + a1[i] * dt / 2);
-    const a2 = this._acc(r2, v2);
+    const a2 = this._acc(r2, v2, t + dt / 2);
     const r3 = r.map((x, i) => x + v2[i] * dt / 2), v3 = v.map((x, i) => x + a2[i] * dt / 2);
-    const a3 = this._acc(r3, v3);
+    const a3 = this._acc(r3, v3, t + dt / 2);
     const r4 = r.map((x, i) => x + v3[i] * dt), v4 = v.map((x, i) => x + a3[i] * dt);
-    const a4 = this._acc(r4, v4);
+    const a4 = this._acc(r4, v4, t + dt);
     return [r.map((x, i) => x + (dt / 6) * (v[i] + 2 * v2[i] + 2 * v3[i] + v4[i])), v.map((x, i) => x + (dt / 6) * (a1[i] + 2 * a2[i] + 2 * a3[i] + a4[i]))];
   }
   _dt(r) {
@@ -79,7 +82,7 @@ export class DebrisTrack {
     while (!this.impact && this.T[this.T.length - 1] < t) {
       const n = this.T.length - 1, r = this.P[n], v = this.V[n];
       const dt = this._dt(r);
-      const [r1, v1] = this._step(r, v, dt);
+      const [r1, v1] = this._step(r, v, dt, this.T[n]);
       const R = this.body.radius;
       const a0 = Math.hypot(r[0], r[1], r[2]) - R, a1 = Math.hypot(r1[0], r1[1], r1[2]) - R;
       if (a1 <= 0) {

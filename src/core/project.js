@@ -186,7 +186,7 @@ function hash53(str, seed = 0) {
   h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
 }
-export const APP_MODEL_VERSION = '2.3.0';
+export const APP_MODEL_VERSION = '2.9.0';
 /** Fingerprint of everything that decides a flight: vehicle, mission, environment (weather), settings (gravity model, time step) and commands. */
 export function inputFingerprint(rec) {
   return hash53(stable({ vehicle: rec.vehicle, mission: rec.mission, environment: rec.environment, settings: { ...rec.settings, recordMax: undefined, coastCap: undefined }, commands: rec.commands ?? [] }));
@@ -201,7 +201,7 @@ export function buildRunRecord(sim, { name, runId } = {}) {
   const r = sim.result;
   const rec = {
     schema: 'astra.run/1', id, name: name ?? `${sim.vehicleDef.name} — ${sim.mission.name}`, created: new Date().toISOString(),
-    engine: { name: 'astra-physics', version: '1.0', integrator: 'RK4', deterministic: true, appVersion: APP_MODEL_VERSION, gravity: sim.settings?.j2 ? 'point mass + J2' : 'point mass', slosh: !!sim.settings?.slosh, flex: !!sim.settings?.flex, heating: !!sim.settings?.heating, pogo: !!sim.settings?.pogo, gnc: !!sim.settings?.gnc, weather: !!(sim.env?.wind?.speed || (sim.env?.densityScale && sim.env.densityScale !== 1)) },
+    engine: { name: 'astra-physics', version: '1.0', integrator: sim.settings?.integrator === 'dp45' ? 'RK4 + Dormand-Prince 5(4) coast' : 'RK4', deterministic: true, appVersion: APP_MODEL_VERSION, gravity: (sim.settings?.j2 ? 'point mass + J2' : 'point mass') + (sim.settings?.srp ? ' + solar radiation pressure' : ''), slosh: !!sim.settings?.slosh, flex: !!sim.settings?.flex, heating: !!sim.settings?.heating, pogo: !!sim.settings?.pogo, gnc: !!sim.settings?.gnc, weather: !!(sim.env?.wind?.speed || sim.env?.sounding || (sim.env?.densityScale && sim.env.densityScale !== 1)), ...(sim.env?.atmosphere === 'msis' && { atmosphere: 'NRLMSISE-00' }) },
     vehicle: sim.vehicleDef, mission: sim.mission, environment: sim.env, settings: sim.settings,
     commands: sim.commands ?? [],
     result: r ? { status: r.status, reason: r.reason, endTime: r.endTime, objective: r.objective, failures: r.failures, warnings: r.warnings, summary: r.summary } : null,

@@ -132,10 +132,12 @@ export function buildFalcon9() {
 const SRC_ELEC_WIKI = 'https://en.wikipedia.org/wiki/Rocket_Lab_Electron';
 const SRC_ELEC_PUG = 'https://rocketlabcorp.com/assets/Electron-Payload-User-Guide-7.0-v6.pdf';
 const SRC_RUTH = 'https://en.wikipedia.org/wiki/Rutherford_(rocket_engine)';
+const SRC_ELEC_SITE = 'https://rocketlabcorp.com/launch/electron/';   // official vehicle page (read 2026-11-21, re-read 2026-12-01)
 
 const EL_INPUTS = {
   liftoff: 13000, payload: 200, fairing: 44, s2prop: 2000, D: 1.2,
-  thrustSL: 224.3e3, ispS1: 311, thrustRatio: 5800 / 5600, // vacuum/sea-level thrust ratio of the Rutherford (5,800 lbf / 5,600 lbf)
+  // 2.9: lift-off thrust 190 kN (43,000 lbf), official Electron page. The 224.3 kN used before (Wikipedia "SL: 224.3 kN") is the official PEAK thrust, 224 kN (50,600 lbf).
+  thrustSL: 190e3, thrustPeak: 224e3, ispS1: 311, thrustRatio: 5800 / 5600, // vacuum/sea-level thrust ratio of the Rutherford (5,800 lbf / 5,600 lbf)
   s2: { thrustVac: 5800 * LBF, ispVac: 343 }, rutherfordMass: 35,
   // NOT published (estimates): dry masses of both stages
   s1dryEst: 950, s2dryEst: 250,
@@ -170,10 +172,11 @@ const IN = TOLERANCE_NOTE.input.tol, FL = TOLERANCE_NOTE.flight.tol;
 const row = (id, label, metric, value, unit, tol, group, source, url, note) => ({ id, label, metric, value, unit, tol, group, source, url, note, kind: tol == null ? 'context' : 'graded' });
 
 const SATURN_ROWS = [
-  row('liftoffMass', 'Liftoff mass', 'liftoffMass', 2941221, 'kg', IN, 'build', 'Apollo 11 Saturn V launch vehicle flight evaluation report: "Vehicle mass at S-IC ignition is 2,941,221 kilograms"', SRC_LVFEA, 'The stage masses come from encyclopedic pages (nominal values); the payload is derived from the published orbit-insertion mass of 135,669 kg, so a small difference here is expected.'),
+  row('liftoffMass', 'Liftoff mass', 'liftoffMass', 2899008, 'kg', IN, 'build', 'Flight evaluation report, Table 20-1 Total Vehicle Mass - S-IC Burn Phase: total vehicle 2,899,008 kg (actual) at holddown arm release, range time 0.3 s', SRC_LVFEA, 'Until 2.8 this row used the 2,941,221 kg at S-IC IGNITION (range time -8.9 s, same table); about 42 t of propellant burns on the pad before release. The simulated flight starts at liftoff, so the release mass is the matching number. Stage masses are nominal values from encyclopedic pages and the payload is derived from the published orbit-insertion mass of 135,669 kg, so a small difference here is expected.'),
   row('liftoffThrust', 'Liftoff thrust (sea level)', 'liftoffThrust', 34500e3, 'N', IN, 'build', 'S-IC stage: "34,500 kN at sea level"', SRC_SIC),
   row('maxQT', 'Max-Q time', 'maxQT', 81.0, 's', FL, 'trajectory', 'Apollo 11 press kit, launch events table: Maximum Dynamic Pressure 00:01:21.0', SRC_PRESSKIT),
-  row('maxQAlt', 'Max-Q altitude', 'maxQAlt', 43365 * FT, 'm', FL, 'trajectory', 'Same table: 43,365 ft', SRC_PRESSKIT, 'Fixed in 2.4. With the standard atmosphere this altitude was 16% low whatever the pitch table, thrust or drag: Max-Q sits where the air density stops falling faster than the speed rises, and the standard atmosphere put it at 11 km. A warm Florida summer day (AFGL tropical atmosphere, thicker air at 13 km) puts it at 13 km, as flown.'),
+  row('maxQAlt', 'Max-Q altitude', 'maxQAlt', 43365 * FT, 'm', FL, 'trajectory', 'Same table: 43,365 ft', SRC_PRESSKIT, 'Fixed in 2.4. With the standard atmosphere this altitude was 16% low whatever the pitch table, thrust or drag: Max-Q sits where the air density stops falling faster than the speed rises, and the standard atmosphere put it at 11 km. A warm Florida summer day (AFGL tropical atmosphere, thicker air at 13 km) puts it at 13 km, as flown. FITTED CHOICE: the tropical profile was chosen to match this row; the flown day was within 5% in density of the Patrick Reference Atmosphere PRA-63 (flight evaluation report, appendix A.5), not this profile, so this match is calibration, not prediction.'),
+  row('maxQ', 'Maximum dynamic pressure (flown, context only)', 'maxQ', 3.52e4, 'Pa', null, 'trajectory', 'Flight evaluation report, Table 4-1: Maximum Dynamic Pressure 3.52 N/cm2 (735.2 lbf/ft2) at range time 83.0 s and 13.6 km, actual', SRC_LVFEA, 'Context only: a different document (flown values) from the press-kit rows above (nominal values).'),
   row('maxQSpeed', 'Speed at Max-Q (space-fixed)', 'maxQSpeed', 2636.7 * FT, 'm/s', FL, 'trajectory', 'Same table: 2,636.7 ft/s. Space-fixed (includes Earth rotation): the table value at first motion is 1,340.67 ft/s = 408.6 m/s, which is the rotation speed at the Cape.', SRC_PRESSKIT),
   row('s1CutoffT', 'S-IC outboard engine cutoff time', 's1CutoffT', 160.8, 's', FL, 'trajectory', 'Same table: S-IC Outboard Engines Cutoff 00:02:40.8', SRC_PRESSKIT, 'The real stage shuts its centre engine early (at 135.2 s) to limit acceleration. Since 2.3 the model does the same (the centre engine is a separate component).'),
   row('s1CutoffAlt', 'S-IC cutoff altitude', 's1CutoffAlt', 217655 * FT, 'm', FL, 'trajectory', 'Same table: 217,655 ft', SRC_PRESSKIT),
@@ -199,13 +202,48 @@ const F9_ROWS = [
   row('s1CutoffAlt', 'MECO altitude (context only)', 's1CutoffAlt', 80e3, 'm', null, 'trajectory', 'SpaceX CRS-4 press kit: "Falcon 9 is 80 kilometers high" at MECO. This was the older Falcon 9 v1.1, so it is shown for context and not graded.', SRC_CRS4),
   row('s1CutoffMach', 'MECO speed in Mach (context only)', 's1CutoffMach', 10, '', null, 'trajectory', 'Same press kit: "traveling at 10 times the speed of sound" (v1.1; context only, not graded).', SRC_CRS4),
 ];
+// ---- Falcon 9 first-stage return (opt-in recovery variants, 2.9) ---------------------------------------------------
+// Published inputs: droneship distance, payload, engine counts per burn, the entry-burn altitude band, the separation-to-boostback gap.
+// ESTIMATES (not published, labelled): recovery reserve, drag coefficient, grid-fin L/D, entry-burn end speed, landing-burn ignition margin.
+const SRC_CRS12 = 'https://spaceflightnow.com/2017/08/13/timeline-for-spacexs-next-station-cargo-launch/';
+const SRC_F9LT = 'https://en.wikipedia.org/wiki/Falcon_9_first-stage_landing_tests';
+const DRAGON1 = 'https://en.wikipedia.org/wiki/SpaceX_Dragon_1';
+const F9_BOOSTER = {
+  entryAlt: 70e3, entryEndAlt: 40e3,               // published: "reentry burn (from approximately 70 to 40 km altitude)" (SRC_F9LT)
+  entryEngines: 3, boostbackEngines: 3,            // published: "only three of the nine engines were used" for boost-back, reentry and landing tests (SRC_F9LT)
+  landingEngines: 1,                               // published: landing burn "with only the first stage's center Merlin 1D engine firing" (SRC_CRS12)
+  entryEndSpeed: 1000,                             // ESTIMATE: entry burn ends at 1,000 m/s air-relative speed (or at 40 km)
+  cd: 1.0, ld: 0.2, finGainM: 2000,                // ESTIMATES: engines-first drag coefficient on the 3.7 m base, grid-fin lift-to-drag, steering gain
+  landingIgnition: 0.75, touchdownSpeed: 1,        // ESTIMATES: landing burn lit when 75 % of one engine is needed; aimed touchdown 1 m/s
+};
+const F9_RECOVERY = {
+  asds: {
+    label: 'Droneship landing (Starlink, 3 June 2020)', reserve: 0.05, payloadKg: 60 * 260,   // payload published: 60 satellites of about 260 kg (SRC_F9TL); reserve ESTIMATE
+    booster: { ...F9_BOOSTER, boostback: true, boostbackDelay: 13, downrangeKm: 630 },  // published: drone ship "nearly 400 miles (630 kilometers) northeast" (SRC_F9TL). The timeline lists no boostback; the model needs a short aiming burn (see KNOWN-LIMITATIONS)
+    rows: [
+      row('s1CutoffT', 'MECO time', 's1CutoffT', 152, 's', FL, 'trajectory', 'Starlink timeline: MECO T+0:02:32', SRC_F9TL),
+      row('entryEndT', 'Entry burn complete', 'entryEndT', 424, 's', FL, 'trajectory', 'Same timeline: Stage 1 Entry Burn Complete T+0:07:04', SRC_F9TL),
+      row('landingT', 'First-stage landing on the drone ship', 'landingT', 522, 's', FL, 'trajectory', 'Same timeline: Stage 1 Landing T+0:08:42', SRC_F9TL),
+    ],
+  },
+  rtls: {
+    label: 'Return to launch site (CRS-12, 14 August 2017)', reserve: 0.12, payloadKg: 4200 + 6400 * LBF / G0,   // ESTIMATE: Dragon 1 dry mass 4,200 kg (DRAGON1) + "around 6,400 pounds" of cargo (SRC_CRS12); trunk not included
+    booster: { ...F9_BOOSTER, boostback: true, boostbackDelay: 13, downrangeKm: 0 },     // published: separation T+2:28, boost-back T+2:41 (SRC_CRS12); lands at the launch site (LZ-1 is 15 km from the pad: not modelled)
+    rows: [
+      row('s1CutoffT', 'MECO time', 's1CutoffT', 145, 's', FL, 'trajectory', 'CRS-12 timeline: MECO T+0:02:25', SRC_CRS12),
+      row('boostbackStartT', 'Boost-back burn begins', 'boostbackStartT', 161, 's', FL, 'trajectory', 'Same timeline: T+2 min 41 s. The model starts it 13 s after separation, as published, so this mainly checks MECO.', SRC_CRS12),
+      row('entryStartT', 'Entry burn begins', 'entryStartT', 369, 's', FL, 'trajectory', 'Same timeline: T+6 min 9 s', SRC_CRS12),
+      row('landingT', 'First-stage landing at Landing Zone 1', 'landingT', 463, 's', FL, 'trajectory', 'Same timeline: T+7 min 43 s', SRC_CRS12),
+    ],
+  },
+};
 const EL_ROWS = [
   row('liftoffMass', 'Liftoff mass', 'liftoffMass', 13000, 'kg', IN, 'build', 'Electron Payload User Guide 7.0: "Liftoff mass 13,000 kg"', SRC_ELEC_PUG, 'Includes the 200 kg payload. The stage propellant mass is derived from this number (not published).'),
-  row('liftoffThrust', 'Liftoff thrust (sea level)', 'liftoffThrust', 224.3e3, 'N', IN, 'build', 'Electron: first stage thrust "224.3 kN" at sea level', SRC_ELEC_WIKI),
-  row('s1CutoffT', 'Stage 1 engine cutoff time', 's1CutoffT', 155, 's', FL, 'trajectory', 'Payload User Guide 7.0, typical flight events: Stage 1 Engine Cutoff L+155 s', SRC_ELEC_PUG, 'The published thrust, Isp and 155 s would need about 11.4 t of propellant, which does not fit in a 13 t rocket: the published numbers are not consistent in a simple model (the engines probably do not run at full thrust all the time).'),
-  row('s2IgnitionT', 'Stage 2 ignition time', 's2IgnitionT', 184, 's', FL, 'trajectory', 'Same table: Stage 2 Engine Ignition L+184 s', SRC_ELEC_PUG, 'The coast between stages is set to the published 29 s gap.'),
-  row('s2IgnitionAlt', 'Stage 2 ignition altitude', 's2IgnitionAlt', 126e3, 'm', FL, 'trajectory', 'Same table: about 126 km', SRC_ELEC_PUG),
-  row('finalCutoffT', 'Stage 2 engine cutoff time', 'finalCutoffT', 535, 's', FL, 'trajectory', 'Same table: Stage 2 Engine Cutoff L+535 s', SRC_ELEC_PUG, 'The real vehicle then uses a kick stage; the model has none, so its second stage burns to apoapsis and restarts to circularise.'),
+  row('liftoffThrust', 'Liftoff thrust (sea level)', 'liftoffThrust', 190e3, 'N', IN, 'build', 'Rocket Lab Electron page: "Lift-off Thrust: 190 kN (43,000 lbf)", "Peak Thrust: 224 kN (50,600 lbf)"', SRC_ELEC_SITE, 'Until 2.8 this row used the Wikipedia figure "SL: 224.3 kN", which is the official PEAK thrust. The model holds the lift-off value; the real engines reach the 224 kN peak later in the burn, which the model does not fly.'),
+  row('s1CutoffT', 'Stage 1 engine cutoff time', 's1CutoffT', 155, 's', FL, 'trajectory', 'Payload User Guide 7.0, example flight profile: Stage 1 Engine cutoff L+155 s, Stage 1 separation L+155 s at about 78 km', SRC_ELEC_PUG, 'At the 224 kN PEAK thrust the 155 s would need about 11.4 t of propellant, which does not fit in a 13 t rocket. At the official 190 kN lift-off thrust it needs about 9.7 t, close to the derived 9.6 t. The match still rests on the ESTIMATED dry masses.'),
+  row('s2IgnitionT', 'Stage 2 ignition time', 's2IgnitionT', 162, 's', FL, 'trajectory', 'Payload User Guide 7.0, example flight profile: Stage 2 Engine ignition L+162 s', SRC_ELEC_PUG, 'Until 2.8 this row said 184 s: that is the FAIRING SEPARATION time in the same figure. The coast between stages is now the published 7 s (stage 1 separation L+155 s to ignition L+162 s).'),
+  row('s2IgnitionAlt', 'Stage 2 ignition altitude', 's2IgnitionAlt', 82e3, 'm', FL, 'trajectory', 'Same figure: Stage 2 Engine ignition "Altitude: ~82 km"', SRC_ELEC_PUG, 'Until 2.8 this row said 126 km: that is the fairing-separation altitude (L+184 s).'),
+  row('finalCutoffT', 'Stage 2 engine cutoff time', 'finalCutoffT', 535, 's', FL, 'trajectory', 'Same figure: Stage 2 Engine Cutoff L+535 s (battery jettison L+388 s, kick stage separation L+539 s)', SRC_ELEC_PUG, 'Profile of a kick-stage mission; the model has no kick stage, so its second stage burns to apoapsis and restarts to circularise. 2,000 kg at the published stage-2 thrust and Isp lasts far less than the published 373 s (162 to 535 s): the real second stage does not run at full thrust all the time, or carries more propellant.'),
   row('orbitPeri', 'Orbit altitude reached (lowest point)', 'orbitPeri', 500e3, 'm', FL, 'orbit', 'Payload User Guide 7.0: nominal payload 200 kg to a 500 km Sun-synchronous orbit', SRC_ELEC_PUG),
   row('orbitApo', 'Orbit altitude reached (highest point)', 'orbitApo', 500e3, 'm', FL, 'orbit', 'Same source', SRC_ELEC_PUG),
   row('orbitIncl', 'Inclination for a Sun-synchronous orbit (computed, context only)', 'orbitIncl', sunSynchronousInclination(500e3), 'deg', null, 'orbit', 'Computed from the J2 formula for a 500 km orbit; not a published number. The launch azimuth is the simulator\'s own.', 'https://en.wikipedia.org/wiki/Sun-synchronous_orbit'),
@@ -280,7 +318,7 @@ const ARIANE_ROWS = [
 
 // ---- Blue Origin New Shepard -------------------------------------------------------------------------------------
 const SRC_NS = 'https://en.wikipedia.org/wiki/New_Shepard';
-const NS_THROTTLE = globalThis.__NSTHR ?? 0.915;   // tuned (not published): with full thrust the vehicle is 59 % too high; at this average throttle the apogee matches the published 106 km
+const NS_THROTTLE = globalThis.__NSTHR ?? 0.915;   // FITTED (tuned, not published): with full thrust the vehicle is 59 % too high; at this average throttle the apogee matches the published 106 km
 const NS_INPUTS = { thrustSL: 490e3, burn: 141, launchMass: 35000, D: 3.8, height: 19.2, ispSlAssumed: 345, ispVacAssumed: 435, source: SRC_NS };
 export function buildNewShepard() {
   const N = NS_INPUTS;
@@ -422,7 +460,7 @@ export const VALIDATION_VEHICLES = [
   {
     id: 'saturn-v', name: 'Saturn V (Apollo 11)', short: 'Saturn V', build: buildSaturnV, rows: SATURN_ROWS,
     flight: { altitude: 185e3, insertion: 'direct', kickAngle: 2, kickAlt: 150, insertionAlt: 90000, stageDelays: { stage2: 2.4, stage3: 4.0 }, maxTime: 1000, site: 'cape',
-      atmosphereProfile: 'tropical',   // 2.4: a warm Florida summer day (AFGL tropical), not the standard atmosphere: this moves Max-Q from 11 km to 13 km
+      atmosphereProfile: 'tropical',   // FITTED (2.4): a warm Florida summer day (AFGL tropical) chosen to match the Max-Q altitude, not the day's measured air; moves Max-Q from 11 km to 13 km
       pitch: [[0,90],[12,90],[20,81.56],[30,80.46],[45,73.2],[60,72.69],[80,57.07],[100,44],[120,31.53],[140,36.88],[165,41.86]],
       extraEvents(mission, vehicle) {   // the real S-IC shuts its centre engine at about 135 s (press kit: "Center Engine Cutoff 00:02:15.2")
         const centre = vehicle.components.find((c) => /centre engine/.test(c.name));
@@ -444,7 +482,7 @@ export const VALIDATION_VEHICLES = [
     dataSource: 'estimated',
   },
   {
-    id: 'falcon-9', name: 'Falcon 9 Full Thrust (v1.2)', short: 'Falcon 9', build: buildFalcon9, rows: F9_ROWS,
+    id: 'falcon-9', name: 'Falcon 9 Full Thrust (v1.2)', short: 'Falcon 9', build: buildFalcon9, rows: F9_ROWS, recovery: F9_RECOVERY,
     flight: { altitude: 200e3, insertion: 'direct', kickAngle: 3, kickAlt: 150, stageDelays: { stage2: 11 }, maxTime: 1000, site: 'cape', pitch: [[0,90],[10,90],[20,82],[40,62],[60,37.5],[80,35],[100,38],[120,37],[140,36],[152,39],[165,35],[200,28],[250,20],[300,17],[350,13],[400,10],[450,6],[500,3]] }, // re-fitted in 2.0 for the corrected fairing height
     pitchProgram: { knots: [0, 10, 20, 40, 60, 80, 100, 120, 140, 152, 165, 200, 250, 300, 350, 400, 450, 500], values: [90, 90, 80, 60, 40, 39, 38, 37, 36, 35, 33, 28, 20, 17, 13, 10, 6, 3], freeFrom: 2 },
     pitchLabel: 'Pitch programme FITTED to reach a 200 km orbit (not published data).',
@@ -456,17 +494,18 @@ export const VALIDATION_VEHICLES = [
       'The payload is the published maximum to low Earth orbit; the source gives no altitude, so 200 km circular is assumed.',
       ...COMMON_ASSUMPTIONS,
     ],
-    simplified: ['The first stage is not recovered or reflown; no landing burns.', 'The pitch table is fitted for the 22.8 t payload only; the published maximum payload (22,800 kg expendable) is the load it is flown with, so lighter or heavier loads are not validated.', ...COMMON_SIMPLIFIED],
+    simplified: ['The validation flight is expendable; first-stage recovery is an opt-in variant (recovery: rtls / asds) with its own rows.', 'The pitch table is fitted for the 22.8 t payload only; the published maximum payload (22,800 kg expendable) is the load it is flown with, so lighter or heavier loads are not validated.', ...COMMON_SIMPLIFIED],
     dataSource: 'estimated',
   },
   {
     id: 'electron', name: 'Rocket Lab Electron', short: 'Electron', build: buildElectron, rows: EL_ROWS,
-    flight: { altitude: 500e3, inclination: 97.4, insertion: 'hohmann', kickAngle: 3, kickAlt: 150, stageDelays: { stage2: 29 }, maxTime: 1800, site: { id: 'mahia', name: 'Launch site approximately 39.26 S, 177.86 E (not verified in this session)', lat: -39.26, lon: 177.86 }, pitch: [[0,90],[8,90],[15,79],[30,77],[50,58],[70,48],[90,39],[110,32],[130,26],[155,30],[184,26],[220,20],[270,15],[320,10],[380,6],[440,3],[500,1],[540,0]] },
+    flight: { altitude: 500e3, inclination: 97.4, insertion: 'hohmann', kickAngle: 3, kickAlt: 150, stageDelays: { stage2: 7 }, maxTime: 1800, site: { id: 'mahia', name: 'Launch site approximately 39.26 S, 177.86 E (not verified in this session)', lat: -39.26, lon: 177.86 }, pitch: [[0,90],[8,90],[15,79],[30,77],[50,58],[70,48],[90,39],[110,32],[130,26],[155,30],[184,26],[220,20],[270,15],[320,10],[380,6],[440,3],[500,1],[540,0]] },
     pitchProgram: { knots: [0, 8, 15, 30, 50, 70, 90, 110, 130, 155, 184, 220, 270, 320, 380, 440, 500, 540], values: [90, 90, 87, 77, 66, 56, 47, 40, 34, 30, 26, 20, 15, 10, 6, 3, 1, 0], freeFrom: 2 },
     pitchLabel: 'Pitch programme FITTED to reach a 500 km orbit (not published data).',
     summary: 'Small two-stage launcher: 200 kg to a 500 km Sun-synchronous orbit.',
     assumptions: [
       'Both stage dry masses are ESTIMATES (950 kg and 250 kg) because they were not found. The first-stage propellant (about 9.5 t) is DERIVED so the total equals the published 13,000 kg.',
+      'First-stage thrust is the official LIFT-OFF thrust (190 kN), held constant. The official PEAK thrust (224 kN) is reached later in the real burn; no throttle history is published, so the model does not throttle up. The pitch programme was fitted with the old 224.3 kN and is NOT refitted.',
       'The 311 s first-stage Isp is quoted without a pressure condition; it is used as the sea-level value and the vacuum value is derived from the published 5,600/5,800 lbf thrust ratio.',
       'The second stage propellant (2,000 kg) is read from the User Guide text.',
       'There is no kick stage: the second stage restarts to circularise.',

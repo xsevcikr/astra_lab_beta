@@ -20,7 +20,8 @@ export function buildFlight(id, opts = {}) {
   const V = getValidationVehicle(id);
   if (!V) throw new Error(`Unknown validation vehicle ${id}`);
   const vehicle = V.build();
-  if (opts.payloadKg != null) vehicle.components.find((c) => c.kind === 'payload').mass = opts.payloadKg;
+  const payloadKg = opts.payloadKg ?? (opts.recovery ? V.recovery?.[opts.recovery]?.payloadKg : null);
+  if (payloadKg != null) vehicle.components.find((c) => c.kind === 'payload').mass = payloadKg;
   const F = V.flight;
   const mission = launchMission(vehicle, {
     altitude: F.altitude, inclination: F.inclination, insertion: F.insertion, kickAngle: F.kickAngle, insertionAlt: F.insertionAlt,
@@ -37,6 +38,14 @@ export function buildFlight(id, opts = {}) {
     mission.objective = { type: 'suborbital', altitude: 1e9 };
   }
   if (F.atmosphereProfile) mission.environment = { ...(mission.environment ?? {}), atmosphereProfile: F.atmosphereProfile };   // the day's atmosphere, where the source says it was not the standard one
+  if (opts.recovery) {   // opt-in booster return: stage 1 cuts off with its recovery reserve still in the tanks and is flown back
+    const rc = V.recovery?.[opts.recovery];
+    if (!rc) throw new Error(`${V.name} has no ${opts.recovery} recovery variant`);
+    const sep = mission.events.find((e) => e.id === 'sep1');
+    sep.name = `Stage 1 cutoff with ${(rc.reserve * 100).toFixed(1)} % recovery reserve & separation`;
+    sep.condition.value = rc.reserve;
+    sep.action.recovery = { mode: opts.recovery, ...rc.booster };
+  }
   F.extraEvents?.(mission, vehicle);   // published events the generator does not make (an engine cut early, booster separation ...)
   const table = opts.pitchTable ?? F.pitch;
   if (table) mission.guidance = { mode: 'pitch_program', params: { azimuth: mission.meta.azimuth, table: table.map((r) => [...r]) } };
@@ -86,6 +95,13 @@ export function measure(sim, vehicle, V) {
   { const pe = col('peri'); let best = -Infinity; for (let i = 0; i < n; i++) if (Number.isFinite(pe[i]) && t[i] > 60 && pe[i] > best) best = pe[i]; m.peakPeriapsis = best; m.reachedOrbit = best >= 0.95 * (V.flight?.altitude ?? Infinity) ? 1 : 0; }
   m.boosterBurn = evT(sim, 'bsep') != null ? evT(sim, 'bsep') - (evT(sim, 'bign') ?? t0) : null;
   { let hi = 0, sp = 0; const alt = col('alt'), air = col('surfSpeed'); for (let i = 0; i < n; i++) { if (alt[i] > hi) hi = alt[i]; if (air[i] > sp) sp = air[i]; } m.maxAlt = n ? hi : null; m.maxSpeed = n ? sp : null; }
+  const rec = sim.result?.summary?.recovery;
+  if (rec) {
+    const evAt = (name) => { const e = rec.events.find((x) => x.name === name); return e ? e.t - t0 : null; };
+    m.boostbackStartT = evAt('Boostback burn start'); m.entryStartT = evAt('Entry burn start'); m.entryEndT = evAt('Entry burn end');
+    m.landingBurnStartT = evAt('Landing burn start'); m.landingT = rec.landed ? rec.t - t0 : null;
+    m.landingSpeed = rec.speed ?? null; m.landingError = rec.error ?? null; m.landingPropLeft = rec.propLeft ?? null; m.boosterLanded = rec.landed ? 1 : 0;
+  }
   const dv = sim.result?.summary?.deltaV ?? {};
   m.dvIdeal = dv.ideal; m.dvGravity = dv.gravity; m.dvDrag = dv.drag; m.dvSteering = dv.steering;
   return m;
@@ -149,7 +165,7 @@ export function runValidationFlight(id, opts = {}) {
   sim.run({ budgetMs: opts.wallMs ?? (opts.quick ? 40000 : 120000) });
   if (!sim.finished) sim._finish(null, 'Wall-clock budget exhausted');
   const metrics = measure(sim, vehicle, V);
-  return { V, vehicle, mission, sim, metrics, rows: compareRows(V, metrics), reached: sim.result.status === 'SUCCESS', fitError: orbitErrorKm(sim, V.flight.altitude) };
+  return { V, vehicle, mission, sim, metrics, rows: compareRows(opts.recovery ? { rows: V.recovery[opts.recovery].rows } : V, metrics), reached: sim.result.status === 'SUCCESS', fitError: orbitErrorKm(sim, V.flight.altitude) };
 }
 
 /** Asynchronous flight for the UI: yields to the browser between slices. opts.onProgress({t}) */
@@ -165,7 +181,7 @@ export async function runValidationFlightAsync(id, opts = {}) {
   }
   if (!sim.finished) sim._finish(null, 'Stopped');
   const metrics = measure(sim, vehicle, V);
-  return { V, vehicle, mission, sim, metrics, rows: compareRows(V, metrics), reached: sim.result.status === 'SUCCESS', fitError: orbitErrorKm(sim, V.flight.altitude) };
+  return { V, vehicle, mission, sim, metrics, rows: compareRows(opts.recovery ? { rows: V.recovery[opts.recovery].rows } : V, metrics), reached: sim.result.status === 'SUCCESS', fitError: orbitErrorKm(sim, V.flight.altitude) };
 }
 
 /**
