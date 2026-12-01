@@ -1,8 +1,0 @@
-## NRLMSISE-00 atmosphere (opt-in)
-
-* New: `environment.atmosphere: 'msis'` uses NRLMSISE-00 for the Earth's air from the ground to 1000 km. It depends on place, local solar time, day of year and space weather (`environment.spaceWeather`: `quiet` 70/4, `moderate` 150/15 (default), `active` 250/50, `storm` 250/200 as F10.7/Ap, or `{f107, f107a, ap}`). Planner > Weather and gravity has the model choice and the space-weather preset.
-* `physics/nrlmsise00.js` and `physics/nrlmsise00-data.js` are a line-by-line port of the public-domain C NRLMSISE-00 (Brodowski, release 20151122). All 17 reference outputs match to 1e-6.
-* Used everywhere the simulator evaluates air: forces (density, speed of sound, pressure, temperature), ambient pressure for engine thrust (in flight and on the pad), drag in long coast steps (2.8's Cd 2.2 end-on model, with NRLMSISE-00 density at the position and time), and jettisoned hardware.
-* Sounding or tropical day with NRLMSISE-00 on: the table is used below its top. Over the next 20 km it blends into NRLMSISE-00 (density and pressure geometrically, temperature linearly), and NRLMSISE-00 is used alone above that. Debris ignores the sounding, as it does with the model off.
-* The run record shows `engine.atmosphere: 'NRLMSISE-00'` when the model is on. With the model off, nothing is stored and results are bit-identical to before (US76 path unchanged).
-* Checks (`tests/msis.test.js`): 17 reference cases, presets, an ISS-like orbit losing 127 m/day at moderate activity (expected 50-150), storm decay more than 4x quiet in the debris propagator and in the simulator, model off = identical results, continuity of the sounding blend.
