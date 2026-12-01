@@ -61,8 +61,16 @@ function resolveInData(rel) {
 async function atomicWrite(file, data) {
   await fsp.mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  await fsp.writeFile(tmp, data);
-  await fsp.rename(tmp, file);
+  try {
+    await fsp.writeFile(tmp, data);
+    // Windows: antivirus / the search indexer briefly lock the target, so rename fails with EPERM/EBUSY/EACCES; retry with back-off
+    for (let i = 0; ; i++) {
+      try { await fsp.rename(tmp, file); return; } catch (e) {
+        if (i >= 8 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
+        await new Promise((r) => setTimeout(r, 25 * 2 ** i));
+      }
+    }
+  } catch (e) { await fsp.rm(tmp, { force: true }).catch(() => {}); log('error', `Save failed for ${file}: ${e.message}`); throw e; }
 }
 const MAX_FILE = 400 * 1024 * 1024;
 /** 2.9 weather allow-list: GET https://api.open-meteo.com on the default port, no credentials in the address, nothing else. */

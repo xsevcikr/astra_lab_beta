@@ -60,6 +60,7 @@ test('Saturn V (Apollo 11): reaches the 185 km parking orbit and reproduces the 
   // 2.4: with the warm Florida day (AFGL tropical atmosphere) the Max-Q altitude matches too; with the standard atmosphere it is about 16% low whatever the pitch table
   assert.equal(row('maxQAlt').status, 'pass', `Max-Q altitude ${(row('maxQAlt').err * 100).toFixed(1)}%`);
   assert.ok(r.rows.every((x) => x.sim != null), 'every row measured');
+  assert.equal(row('maxQ').kind, 'context');   // 2.9: flown max-Q (flight evaluation report) is context only
   // delta-v budget closes for a flight that is powered all the way (direct insertion)
   const tel = r.sim.telemetry, n = tel.count, sp = tel.column('speed');
   const b = deltaVBudget({ ideal: r.metrics.dvIdeal, gravity: r.metrics.dvGravity, drag: r.metrics.dvDrag, steering: r.metrics.dvSteering }, sp[0], sp[n - 1]);
@@ -72,14 +73,16 @@ test('validation flights are deterministic (same numbers twice)', () => {
   assert.equal(JSON.stringify(a.metrics), JSON.stringify(b.metrics));
 });
 
-test('Electron: reaches the 500 km orbit with its 200 kg payload; input rows agree with the sources; the published burn times are NOT matched', () => {
+test('Electron: reaches the 500 km orbit with its 200 kg payload; stage 1 matches with the official 190 kN lift-off thrust (2.9); the stage-2 burn is NOT matched', () => {
   const r = runValidationFlight('electron');
   assert.ok(r.reached, r.sim.result.reason);
   const row = (id) => r.rows.find((x) => x.id === id);
   assert.equal(row('liftoffMass').status, 'pass'); assert.equal(row('liftoffThrust').status, 'pass');
   assert.equal(row('orbitPeri').status, 'pass'); assert.equal(row('orbitApo').status, 'pass');
-  assert.equal(row('s1CutoffT').status, 'fail', 'honest: constant-thrust model burns out ~17% early');
-  assert.ok(row('s1CutoffT').err < -0.1);
+  // 2.9: sourced fixes (lift-off thrust 190 kN, stage-2 ignition L+162 s, 7 s coast) make stage 1 and the ignition time match
+  for (const id of ['s1CutoffT', 's2IgnitionT']) assert.equal(row(id).status, 'pass', `${id}: ${row(id).sim} vs ${row(id).value}`);
+  // honest: the stage-2 burn is far shorter than the published one (no throttle history, no kick stage)
+  assert.equal(row('finalCutoffT').status, 'fail'); assert.ok(row('finalCutoffT').err < -0.15);
 });
 
 test('Falcon 9: reaches ~200 km with the published 22.8 t payload; input rows and the corrected height (2.0) pass', () => {

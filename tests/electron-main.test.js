@@ -52,6 +52,20 @@ test('disk bridge: reads and writes inside the data folder', async () => {
   await call('storage:remove', 'projects/a'); assert.equal(await call('storage:exists', 'projects/a/project.json'), false);
   assert.ok(!fs.readdirSync(path.join(DATA, 'projects')).some((f) => f.endsWith('.tmp')));
 });
+test('disk bridge: a briefly locked file (Windows antivirus / indexer, EPERM) is retried; a lasting lock fails cleanly without a .tmp', async () => {
+  const real = fs.promises.rename;
+  const locked = () => Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+  try {
+    let fails = 2;
+    fs.promises.rename = async (...a) => { if (fails-- > 0) throw locked(); return real(...a); };
+    await call('storage:writeText', 'projects/lock/project.json', '{"ok":true}');
+    assert.equal(await call('storage:readText', 'projects/lock/project.json'), '{"ok":true}');
+    fs.promises.rename = async () => { throw locked(); };
+    await assert.rejects(call('storage:writeText', 'projects/lock/project.json', '{"ok":false}'), /EPERM/);
+    assert.equal(await call('storage:readText', 'projects/lock/project.json'), '{"ok":true}', 'the old file is untouched');
+    assert.ok(!fs.readdirSync(path.join(DATA, 'projects', 'lock')).some((f) => f.endsWith('.tmp')), 'no leftover .tmp');
+  } finally { fs.promises.rename = real; }
+});
 test('disk bridge: path traversal, absolute paths and drive letters are rejected', async () => {
   for (const bad of ['../evil.txt', 'projects/../../evil.txt', '/etc/passwd', 'C:\\Windows\\win.ini', 'C:/x', 'a\0b', '..\\x', 'projects/a<b', '']) {
     await assert.rejects(call('storage:writeText', bad, 'x'), undefined, `should reject ${JSON.stringify(bad)}`);

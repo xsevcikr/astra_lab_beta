@@ -10,7 +10,7 @@ import { getBody, bodyStateRelParent, bodyStateAbs, fromRoot, toRoot, convertFra
 import { Atmosphere } from './atmosphere.js';
 import { elementsFromState, circularOrbitState, circularSpeed } from './orbital.js';
 import { ispAtPressure } from './propulsion.js';
-import { zonalAccel, thirdBodies, thirdBodyAccel } from './gravity.js';
+import { zonalAccel, thirdBodies, thirdBodyAccel, sunForSrp, srpAccel } from './gravity.js';
 import { thrustFactor } from './thrust-curves.js';
 import { SloshFlex } from './flex-slosh.js';
 import { axialCoeff, capsuleCoeff, normalCoeff, NOSE_FACTORS, heatingConstant, stagnationHeatFlux } from './aero.js';
@@ -466,6 +466,7 @@ export class Simulation {
     }
     // --- outputs ---
     const invm = 1 / Math.max(m, 1e-6);
+    if (this._srp) { const ga = this._ga; ga[0] = gx; ga[1] = gy; ga[2] = gz; srpAccel(this._srp.sun, P.radius, rx, ry, rz, this._srp.crA * invm, ga); gx = ga[0]; gy = ga[1]; gz = ga[2]; }   // 2.9 solar radiation pressure
     out.ax = gx + Fx * invm; out.ay = gy + Fy * invm; out.az = gz + Fz * invm;
     out.Fx = Fx; out.Fy = Fy; out.Fz = Fz;
     // rotational dynamics in the body frame
@@ -495,6 +496,7 @@ export class Simulation {
 
   _ga = [0, 0, 0];
   _third = null;
+  _srp = null;
   _derivative = (tau, y, dy) => {
     const o = this._dtmp;
     this._evalForces(tau, y, o, 0);
@@ -808,6 +810,8 @@ export class Simulation {
     // ---------------- flight integration ----------------
     const tb = this.settings.thirdBody ? thirdBodies(this.primary.id, this.env.epoch + this.t + dt / 2) : null;   // positions at mid-step, held through the step
     this._third = tb && tb.length ? tb : null;
+    const sun = this.settings.srp ? sunForSrp(this.primary.id, this.env.epoch + this.t + dt / 2) : null;   // 2.9 opt-in; Cr 1.3 and the reference area unless given
+    this._srp = sun ? { sun, crA: (this.settings.srpCr > 0 ? this.settings.srpCr : 1.3) * (this.settings.srpArea > 0 ? this.settings.srpArea : (this.geom?.Sref ?? 1)) } : null;
     const ctx = this._buildContext(dt, dirCmd);
     this._ctx = ctx;
     if (this.settings.slosh || this.settings.flex) this._applySloshFlex(ctx, dt);
@@ -828,10 +832,11 @@ export class Simulation {
         const k = -this.primary.mu / (rr * rr * rr);
         dy[0] = yy[3]; dy[1] = yy[4]; dy[2] = yy[5];
         dy[3] = k * yy[0]; dy[4] = k * yy[1]; dy[5] = k * yy[2];
-        if ((this.settings.j2 && (this.primary.j2 || this.primary.j3 || this.primary.j4)) || this._third) {
+        if ((this.settings.j2 && (this.primary.j2 || this.primary.j3 || this.primary.j4)) || this._third || this._srp) {
           const ga = [dy[3], dy[4], dy[5]];
           if (this.settings.j2) zonalAccel(this.primary, yy[0], yy[1], yy[2], ga);
           if (this._third) thirdBodyAccel(this._third, yy[0], yy[1], yy[2], ga);
+          if (this._srp) srpAccel(this._srp.sun, this.primary.radius, yy[0], yy[1], yy[2], this._srp.crA / mAvg, ga);
           dy[3] = ga[0]; dy[4] = ga[1]; dy[5] = ga[2];
         }
         // 2.7 drag in the long coast steps: free-molecular flow, Cd 2.2 on the cross-section facing the flow (end-on area Sref). Without it every orbit lasted forever.
