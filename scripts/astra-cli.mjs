@@ -88,7 +88,8 @@ export function applySets(inputs, sets) {
 export function applyDate(inputs, date) {
   if (date == null) return inputs;
   // a time without a zone would be read as local time by Date.parse; the CLI promises UTC
-  const t = dateToEpoch(/T\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(date) ? `${date}Z` : date);
+  // physics/time.js throws on text it cannot read (older versions returned NaN): both give the same plain message
+  let t; try { t = dateToEpoch(/T\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(date) ? `${date}Z` : date); } catch { t = NaN; }
   if (!Number.isFinite(t)) throw new Error(`--date must be a UTC date like 2026-11-21T12:00Z, got "${date}"`);
   inputs.environment = { ...(inputs.environment ?? {}), epoch: t };
   if (inputs.mission.environment?.epoch != null) inputs.mission.environment.epoch = t;   // the mission's own environment overrides the run's
