@@ -1,0 +1,4 @@
+- **Command line (`npm run astra`).** Run the physics engine without the window: `list`, `inputs`, `run`, `sweep`, `mc` (Monte Carlo), `validate`. Writes `run.json`, `metrics.json`, `telemetry.csv` (full double precision) and a CCSDS OEM trajectory. See `documentation/SCIENTIST-GUIDE.md`.
+- Flying a saved run record again checks its result fingerprint: REPRODUCED, or NOT REPRODUCED with exit code 3. Exit codes 0 / 1 / 2 / 3 for scripts and CI.
+- `--set path=value` uses the Experiment Lab paths; `--date` (UTC) sets the launch epoch, also for missions that carry their own epoch (Moon, Apollo).
+- No change to any result: nothing is added to the default settings, and plain inputs fly exactly as in the app.
