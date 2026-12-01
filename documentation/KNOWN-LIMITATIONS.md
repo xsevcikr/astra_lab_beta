@@ -16,7 +16,7 @@ Read this before you rely on any number. ASTRA LAB is a simplified engineering l
 * Monte Carlo covers thrust, Isp, propellant, structural and payload mass. There are no winds, density variations, guidance or sensor errors, so a high success probability here does not mean a high real-world reliability.
 * Rigid bodies. No structural flexing, propellant slosh, engine chamber dynamics, combustion instability, wind, weather or turbulence.
 * Aerodynamics are engineering-level tables and slender-body formulas, not CFD or wind-tunnel data. Heating is stagnation-point Sutton–Graves with lumped thermal capacity. Structural load is a ratio against per-component strength, not a finite-element analysis.
-* **Mars entry-descent-landing is not supported** as a complete sequence (parachute and powered-descent components exist and Moon landings work; the AI flags Mars landers as limited).
+* Mars entry-descent-landing: since 2.9 the main simulator flies Curiosity's complete sequence (template "Mars landing (Curiosity)", validation case `msl-sim`); see *Added in 2.9* for what is simplified. The AI engineer still does not design Mars landers (it flags them as limited).
 * Rover: procedural terrain, simplified traction model. A rover anomaly can produce a recorded failure record while the mission objective is still reported as reached.
 * Geostationary transfer orbits and interplanetary trajectories can be simulated by hand-made missions but the AI's automatic design does not target them.
 
@@ -133,3 +133,10 @@ Read this before you rely on any number. ASTRA LAB is a simplified engineering l
 * Precise gravity (J2, J3, J4) and the optional Sun and Moon pull (`settings.thirdBody`) are off by default. Third-body positions are held constant within a step. No higher harmonics, tides, solar radiation pressure or relativity.
 * Pitch damping uses the same normal-force slope and centre of pressure as the static model. The body centre of pressure is still mid-length (a move to the nose broke validated launchers); a per-vehicle aero database is needed.
 * The stored Apollo plan launches with the Sun 40 deg below the horizon (night): of the launch days within 60 days that reach the Moon with a 3-day trip, the only ones the course-correction solver can aim at the lunar equator are at night (or give a 63 h trip, which fails the 10% Mission Report check). The trip home is planned for 70 h (Apollo 11: 59.9 h) because the real Moon geometry at the planned date makes the 59.9 h trip cost about 1,150 m/s.
+
+## Added in 2.9: Mars landing (Curiosity)
+* The sky crane is NOT two bodies. Rover and descent stage stay one rigid vehicle; the last 20 m are flown at a constant 0.75 m/s and the descent stage's fly-away is only logged. There is no range target or divert manoeuvre, so the landing point is wherever the entry ends (the entry heading due east and the entry point 10 deg of longitude west of Gale crater are assumed).
+* Mars still has an arbitrary prime-meridian offset (see 2.7 above), so "Gale crater, 137.44 E" is a longitude in the model's own Mars frame, not the official IAU one; the terrain under the vehicle is the generated terrain, shifted 4.5 km below the datum (it still varies by +/-0.5 km), not survey data.
+* The entry is steered by the same simple g-target bank law as Apollo 11, not Curiosity's range-control guidance with bank reversals; the deceleration peak is therefore 8.4 g instead of 12.6 g. Four of 11 graded rows miss their band (peak deceleration, parachute height, parachute opening load, heat-shield separation time); see VALIDATION.md.
+* Assumed (no source used): heat shield 385 kg, parachute drag coefficient 0.6 on 21.5 m with a 2 s inflation, heat-shield separation at Mach 0.8, engine Isp 220 s, the descent stage's attitude torque (the real stage steers by throttling its engines), the wheels' 1 m/s touchdown rating.
+* Perseverance (2021) is not validated: its timeline and mass data were not gathered.

@@ -1,6 +1,7 @@
 // Validation against REAL MISSIONS (2.0). src/core/validation.js checks three launchers; this module checks the rest of the physics:
 //   * orbital mechanics: the orbit, escape and transfer numbers every mission planner uses, against published values;
 //   * Curiosity (Mars Science Laboratory) entry, descent and landing, flown in the entry simulator, against NASA's EDL timeline;
+//   * Curiosity again (2.9), the whole entry, descent and landing flown in the MAIN simulator, against the reconstructed flight data;
 //   * Apollo 11, the whole mission flown in the main simulator (launch to splashdown), against the Apollo 11 Mission Report.
 // Every published value carries its source. Inputs taken from the mission (entry speed, planned trip home ...) are listed as inputs and are
 // never graded. A row that misses its band is reported as a miss; nothing here is tuned toward the answer.
@@ -20,6 +21,8 @@ const SRC_MOON = 'https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html'
 const SRC_GEO = 'https://en.wikipedia.org/wiki/Geostationary_orbit';
 const SRC_MSL = 'https://en.wikipedia.org/wiki/Mars_Science_Laboratory';
 const SRC_MSL_EDL = 'https://science.nasa.gov/resource/final-minutes-of-curiositys-arrival-at-mars';
+const SRC_MEDLI = 'https://ntrs.nasa.gov/api/citations/20170002212/downloads/20170002212.pdf';   // Munk et al. 2013, MEDLI: reconstructed EDL timeline
+const SRC_WAY = 'https://ntrs.nasa.gov/api/citations/20130011617/downloads/20130011617.pdf';     // Way 2013, Preliminary assessment of the MSL EDL simulation
 const SRC_A11 = 'https://www.nasa.gov/wp-content/uploads/static/history/afj/ap11fj/pdf/a11-postlaunch-rep.pdf';
 
 const row = (id, label, metric, value, unit, tol, source, url, note) => ({ id, label, metric, value, unit, tol, kind: tol == null ? 'context' : 'graded', source, url, note });
@@ -71,6 +74,55 @@ const MSL_ROWS = [
   row('mslTouch', 'Touchdown (time after entry)', 'touchdownT', 431.6, 's', 0.10, 'NASA timeline of the real landing: touchdown 10:17:57.3 PM PDT ("seven minutes of terror")', SRC_MSL_EDL),
   row('mslChuteAlt', 'Height when the parachute opens', 'chuteAlt', 10000, 'm', null, 'NASA example case: about 10 km. Context only: the simulator measures height above the average Mars radius, Gale crater lies about 4.5 km lower.', SRC_MSL_EDL),
   row('mslChuteV', 'Speed when the parachute opens', 'chuteSpeed', 470, 'm/s', null, 'NASA example case: about 470 m/s. Context only (depends on the trigger rule).', SRC_MSL_EDL),
+];
+
+// ---- Curiosity EDL in the main simulator (2.9) ----------------------------------------------------------------------
+// The vehicle (src/vehicles/msl.js) and the event timeline (src/missions/mars.js) list their inputs and assumptions with sources.
+// Heights are radar altitudes above the ground under the vehicle (the published 1.7 km backshell separation, about 55 s before touchdown, is above the ground).
+export function mslSimMetrics(sim) {
+  const ev = (id) => sim.executor.byId.get(id), tel = sim.telemetry, c = (k) => tel.column(k);
+  const at = (t) => { if (t == null) return -1; let j = 0; while (j < tel.count - 1 && c('t')[j] < t) j++; return j; };
+  const chute = ev('chute'), hs = ev('heatshield'), bs = ev('backshell'), land = sim.events.find((e) => e.kind === 'LANDED');
+  let peakG = 0, peakGT = null, peakHeat = 0, peakHeatT = null, chuteG = null;
+  for (let i = 0; i < tel.count; i++) {
+    const t = c('t')[i], g = c('gload')[i];
+    if (chute?.tDone == null || t < chute.tDone) { if (g > peakG) { peakG = g; peakGT = t; } }
+    else if (t < chute.tDone + 20) chuteG = Math.max(chuteG ?? 0, g);
+    if (c('heatFlux')[i] > peakHeat) { peakHeat = c('heatFlux')[i]; peakHeatT = t; }
+  }
+  const val = (k, t) => { const j = at(t); return j < 0 ? null : c(k)[j]; };
+  return { status: sim.result?.status, landed: !!sim.landedSafe, touchdownV: sim.touchdown?.vVert ?? null,
+    peakG, peakGT, peakHeat, peakHeatT, chuteG,
+    chuteT: chute?.tDone ?? null, chuteAlt: val('radarAlt', chute?.tDone), chuteSpeed: val('surfSpeed', chute?.tDone), chuteMach: val('mach', chute?.tDone),
+    hsT: hs?.tDone ?? null, hsAlt: val('radarAlt', hs?.tDone), bsT: bs?.tDone ?? null, bsAlt: val('radarAlt', bs?.tDone), touchdownT: land?.t ?? null };
+}
+async function runMslSim() {
+  const [{ buildMslLander }, { marsLandingMission }] = await Promise.all([import('../vehicles/msl.js'), import('../missions/mars.js')]);
+  const v = buildMslLander();
+  const sim = new Simulation({ vehicle: v, mission: marsLandingMission(v) });
+  while (!sim.finished && sim.t < 1200) sim.step();
+  return mslSimMetrics(sim);
+}
+const SRC_MSL_AERO = 'https://ntrs.nasa.gov/api/citations/20130010088/downloads/20130010088.pdf';
+const MSL_SIM_ROWS = [
+  row('msPeakHeatT', 'Peak heating (time after entry)', 'peakHeatT', 63, 's', 0.10, 'MEDLI reconstructed timeline (Munk et al. 2013): peak heating E+63 s at 39.1 km', SRC_MEDLI),
+  row('msPeakGT', 'Peak deceleration (time after entry)', 'peakGT', 80.26, 's', 0.10, 'Way 2013: peak entry deceleration 80.26 s after entry interface', SRC_WAY),
+  row('msPeakG', 'Peak deceleration during entry', 'peakG', 12.609, 'g', 0.15, 'Way 2013: measured peak entry deceleration 12.609 Earth g (the structure was rated for 15 g)', SRC_WAY,
+    'KNOWN MISS (about 8.4 g): the bank law (the Apollo-style g-target law also flown for Apollo 11) keeps the lift pointing up through the deceleration peak, which softens it; Curiosity\'s range-control guidance was already banking and reversing at that time.'),
+  row('msChuteT', 'Parachute opens (time after entry)', 'chuteT', 259.2, 's', 0.10, 'NASA timeline of the real landing: entry 10:10:45.7 PM PDT, parachute 10:15:04.9 PM (MEDLI: E+259 s)', SRC_MSL_EDL),
+  row('msChuteAlt', 'Height above the ground when the parachute opens', 'chuteAlt', 12100, 'm', 0.15, 'MEDLI reconstructed timeline: parachute deploy at 12.1 km, 406.3 m/s', SRC_MEDLI,
+    'KNOWN MISS (about 10.2 km, -15%): the model reaches the Mach 1.7 trigger about 20 s early and 2 km lower. Likely the same cause as the soft deceleration peak (lift up instead of the real banking and the final straighten-up manoeuvre), plus the generated terrain (+/-0.5 km) under the vehicle; not isolated.'),
+  row('msChuteV', 'Speed when the parachute opens', 'chuteSpeed', 406.3, 'm/s', 0.10, 'MEDLI reconstructed timeline: 406.3 m/s at parachute deploy', SRC_MEDLI),
+  row('msChuteM', 'Mach number when the parachute opens (INPUT: the trigger)', 'chuteMach', 1.7, '-', null, 'Schoenenberger et al. 2013: the parachute was deployed near Mach 1.7. Used as the trigger, so not graded.', SRC_MSL_AERO),
+  row('msChuteG', 'Peak deceleration when the parachute opens', 'chuteG', 6.068, 'g', 0.15, 'Way 2013: measured peak parachute deceleration 6.068 Earth g, 260.96 s after entry', SRC_WAY,
+    'KNOWN MISS (about 4.9 g, -20%): the canopy inflation is a simple 2 s ramp and the drag coefficient 0.6 is ASSUMED; the real disk-gap-band parachute overshoots its steady drag while it opens.'),
+  row('msHsT', 'Heat shield separation (time after entry)', 'hsT', 279, 's', 0.10, 'MEDLI reconstructed timeline: heat shield separation E+279 s at 10.0 km, 146 m/s', SRC_MEDLI,
+    'KNOWN MISS (about 248 s, -11%): the ASSUMED Mach 0.8 trigger is reached only 9 s after the parachute opens (real: 20 s), on top of the parachute opening 20 s early.'),
+  row('msHsAlt', 'Height above the ground at heat shield separation', 'hsAlt', 10000, 'm', 0.15, 'MEDLI reconstructed timeline: 10.0 km', SRC_MEDLI),
+  row('msBsT', 'Backshell separation and start of the powered descent (time after entry)', 'bsT', 376, 's', 0.10, 'MEDLI reconstructed timeline: backshell separation E+376 s at 1.7 km, 78.9 m/s; the engines start about 1 s later (Way 2013)', SRC_MEDLI),
+  row('msBsAlt', 'Height at backshell separation (INPUT: the trigger)', 'bsAlt', 1700, 'm', null, 'MEDLI reconstructed timeline: 1.7 km. Used as the trigger, so not graded.', SRC_MEDLI),
+  row('msTouch', 'Touchdown (time after entry)', 'touchdownT', 431.6, 's', 0.10, 'NASA timeline of the real landing: touchdown 10:17:57.3 PM PDT ("seven minutes of terror")', SRC_MSL_EDL),
+  row('msTouchV', 'Touchdown speed (INPUT: the sky-crane lowering speed)', 'touchdownV', 0.75, 'm/s', null, 'NASA: the rover touches down at about 0.75 m/s. The final descent is flown at this constant speed, so not graded.', SRC_MSL_EDL),
 ];
 
 // ---- Apollo 11 ------------------------------------------------------------------------------------------------------
@@ -139,6 +191,9 @@ export const MISSION_CASES = [
   { id: 'msl', name: 'Curiosity lands on Mars (2012)', summary: 'Entry at 5.8 km/s, heat shield, supersonic parachute, rocket descent to the ground, flown in the entry simulator.', rows: MSL_ROWS, quick: true,
     inputs: ['Entry interface 125 km, 5.8 km/s, flight-path angle -15.5 deg (NASA).', '4.5 m aeroshell, about 3,300 kg entry mass, lift-to-drag 0.24 (published, rounded).', 'ASSUMED: a constant 45 deg bank angle (the real guidance changed the bank during entry).'],
     model: 'Planar lifting entry with a Mars atmosphere, Mach-triggered parachute and throttled descent engines (src/engineering/flight/entry.js). Mars rotation and winds are not included.' },
+  { id: 'msl-sim', name: 'Curiosity lands on Mars (2012), main simulator', summary: 'The whole entry, descent and landing in the same simulator as a launch: steered entry, supersonic parachute, heat shield and backshell off, rocket descent, sky-crane touchdown.', rows: MSL_SIM_ROWS, quick: true,
+    inputs: ['Entry interface 125 km, 5.845 km/s, flight-path angle -15.5 deg; Gale crater about 4.5 km below the Mars datum.', 'Rover 899 kg, EDL system 2,401 kg with 390 kg of propellant, descent stage 829 kg dry, 4.5 m aeroshell with L/D 0.24, eight 3,100 N engines (src/vehicles/msl.js).', 'Triggers: parachute at Mach 1.7, backshell at 1.7 km above the ground, sky crane from 20 m at 0.75 m/s.', 'ASSUMED: heat shield off at Mach 0.8, heat shield 385 kg, parachute drag coefficient 0.6 on 21.5 m, engine Isp 220 s, entry heading due east.'],
+    model: 'Main simulator (6-DOF attitude, Mars rotation about its real spin axis, glenn-mars atmosphere, capsule lift steered by the Apollo-style bank law, parachute, separations, powered-descent guidance). SIMPLIFICATION: no range target or divert, and the sky crane is one rigid body flown at a constant 0.75 m/s for the last 20 m.' },
   { id: 'apollo11', name: 'Apollo 11 (1969), the whole mission', summary: 'Launch, Earth orbit, three days to the Moon, landing, rendezvous and the trip home, flown in the main simulator.', rows: APOLLO_ROWS, quick: false,
     inputs: ['Saturn V, CSM and LM masses and engines (src/vehicles/apollo.js).', 'Launch time and TLI start from the stored plan (data/apollo-plans.js).', 'The planned trip home: 59.9 h (Apollo 11: TEI 135:24 to entry 195:03).'],
     model: 'Full 6-DOF-attitude point-mass flight with patched conics (Earth, then Moon), real burns and onboard course corrections. Takes about a minute.' },
@@ -167,6 +222,7 @@ export async function runMissionCase(id, opts = {}) {
   let metrics;
   if (id === 'orbits') metrics = runOrbits();
   else if (id === 'msl') metrics = runMsl();
+  else if (id === 'msl-sim') metrics = await runMslSim();
   else if (id === 'precession') metrics = await runPrecession();
   else {
     const A = await apolloModules();

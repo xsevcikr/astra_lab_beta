@@ -219,7 +219,7 @@ function targetAt(g, c, T) {
 function landing(g, c, fr) {
   const p = g.params;
   const up = fr.up;
-  g.phase ??= 'coast';
+  g.phase ??= p.startPhase ?? 'coast';   // 2.9: a Mars lander starts in 'terminal' right after backshell separation (it is already low and slow)
   const m = g.memo;
   const vRel = c.vRel;
   const vUp = dot(vRel, up);
