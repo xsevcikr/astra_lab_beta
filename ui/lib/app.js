@@ -4,6 +4,7 @@ import { Project, saveProject, loadProject, listProjects, deleteProject, exportB
 import { AiSession } from '../../ai/session.js';
 import { LlmProvider } from '../../ai/llm.js';
 import { Simulation } from '../../physics/simulation.js';
+import { srpSettings } from '../../physics/gravity.js';
 import { setSystem } from './units.js';
 import { toast } from './dom.js';
 import { readJson, writeJson } from '../../src/core/storage.js';
@@ -52,7 +53,7 @@ export class LiveRun {
     this.app = app;
     const P = app.project;
     this.name = name ?? `${vehicle.name} — ${mission.name} (live)`;
-    this.sim = new Simulation({ vehicle: JSON.parse(JSON.stringify(vehicle)), mission: JSON.parse(JSON.stringify(mission)), environment: { ...P.environment }, settings: { accuracy: P.settings.accuracy, dt: P.settings.dt, recordMax: P.settings.recordMax, j2: !!P.settings.j2, slosh: !!P.settings.slosh, flex: !!P.settings.flex } });
+    this.sim = new Simulation({ vehicle: JSON.parse(JSON.stringify(vehicle)), mission: JSON.parse(JSON.stringify(mission)), environment: { ...P.environment }, settings: { accuracy: P.settings.accuracy, dt: P.settings.dt, recordMax: P.settings.recordMax, j2: !!P.settings.j2, slosh: !!P.settings.slosh, flex: !!P.settings.flex, ...srpSettings(P.settings) } });
     this.speed = 1; this.paused = false; this.finished = false; this.runId = null; this.lag = 0; this.perfCap = Infinity; this.eff = 1; this.note = '';
     this.thrustRef = 0;
     app.api.ctx.running = true;

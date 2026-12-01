@@ -70,7 +70,7 @@ async function atomicWrite(file, data) {
         await new Promise((r) => setTimeout(r, 25 * 2 ** i));
       }
     }
-  } catch (e) { await fsp.rm(tmp, { force: true }).catch(() => {}); log('ERROR', `Save failed for ${file}: ${e.message}`); throw e; }
+  } catch (e) { await fsp.rm(tmp, { force: true }).catch(() => {}); log('error', `Save failed for ${file}: ${e.message}`); throw e; }
 }
 const MAX_FILE = 400 * 1024 * 1024;
 function registerIpc() {
