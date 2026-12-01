@@ -55,8 +55,9 @@ test('cli: --date is UTC and also moves a mission that carries its own epoch', (
   assert.equal(inp.environment.epoch, dateToEpoch('2026-11-21T12:00Z'));
   assert.equal(inp.mission.environment.epoch, inp.environment.epoch);
   const plain = { mission: {} };
-  applyDate(plain, '2000-01-01T12:00:00Z');
-  assert.equal(plain.environment.epoch, 0); assert.equal(plain.mission.environment, undefined);
+  applyDate(plain, '2000-01-01T12:00:00Z');   // the epoch is TDB seconds after J2000: noon UTC that day is ~64.18 s (physics/time.js)
+  assert.equal(plain.environment.epoch, dateToEpoch('2000-01-01T12:00:00Z')); assert.ok(Math.abs(plain.environment.epoch - 64.184) < 0.01);
+  assert.equal(plain.mission.environment, undefined);
   assert.throws(() => applyDate({ mission: {} }, 'yesterday'), /UTC date/);
 });
 
