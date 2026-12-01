@@ -47,6 +47,9 @@ function fromWyoming(t) {
   return out;
 }
 
+/** 2.9: the same validation and table for levels that come from elsewhere (src/core/weather.js): raw [{h [m], T [K], speed [m/s], fromDeg, pres [Pa]}]. */
+export const soundingFromLevels = (raw, name) => ({ ...finish(raw, ''), name });
+
 function finish(raw, text) {
   const pts = raw.filter((p) => Number.isFinite(p.h) && Number.isFinite(p.T)).sort((a, b) => a.h - b.h);
   const dedup = pts.filter((p, i) => i === 0 || p.h > pts[i - 1].h + 1);
