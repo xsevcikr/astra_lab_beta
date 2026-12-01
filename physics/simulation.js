@@ -5,7 +5,7 @@
 // The engine is deterministic: identical (vehicle, mission, environment, settings, commands) give identical results.
 import { G0, SIGMA } from './constants.js';
 import { add, sub, scale, dot, cross, len, norm, clamp, qMul, qConj, qNormalize, qRotate, qFromXAxis, qFromTwoVectors, qFromAxisAngle, angleBetween, madd } from './vec.js';
-import { rk4Step, makeRk4Work } from './integrator.js';
+import { rk4Step, makeRk4Work, dp45Step, dp45Factor, makeDp45Work } from './integrator.js';
 import { getBody, bodyStateRelParent, bodyStateAbs, fromRoot, toRoot, convertFrame, rotationAngle, surfacePointInertial, corotationVelocity, latLonFromInertial, localFrame, sunDirection, solarFlux, listBodies } from './bodies.js';
 import { Atmosphere } from './atmosphere.js';
 import { elementsFromState, circularOrbitState, circularSpeed } from './orbital.js';
@@ -671,7 +671,7 @@ export class Simulation {
     const accelThrust = cmdAccel;
     const inAtm = n.q > 0.05;
     const cap = s.coastCap[s.accuracy] ?? 2;
-    let dt;
+    let dt, dpCoast = false;
     if (this.onGround) dt = thrusting ? base : Math.min(cap, 0.5);
     else if (thrusting && accelThrust > 0.05) dt = base;
     else if (inAtm || (this.landingActive() && n.radarAlt < 5000)) dt = base;
@@ -682,7 +682,16 @@ export class Simulation {
       const primaryCap = this.primary.id === 'sun' ? 21600 : (thrusting ? 5 : cap);
       dt = clamp(dyn, base, Math.max(primaryCap, base));
       if (this.primary.id === 'sun' || (this.primary.parent && r > 20 * this.primary.radius && !thrusting)) dt = clamp(dyn, base, Math.max(cap * 30, 600)); // far-field coast
+      if (s.integrator === 'dp45' && !thrusting) {
+        // 2.9 adaptive coast (drag, J2-J4 and third bodies are in its derivative): the error-controlled step, never longer than the fixed-step coast step or the telemetry interval, whichever is longer
+        dt = Math.min(this._dpH ?? dt, Math.max(dt, this._recordInterval()));
+        const left = (this.mission.maxTime ?? s.maxTime) - this.t;   // the mission time limit is not stepped over either
+        if (left > 0 && left < dt) dt = left;
+        dpCoast = true;
+      }
     }
+    this._dpCoast = dpCoast;
+    if (!dpCoast) this._dpH = undefined;
     // do not overshoot timed events
     const nd = this.executor.nextTimedDelta();
     if (nd < dt) dt = Math.max(nd, 1e-3);
@@ -818,9 +827,9 @@ export class Simulation {
             dy[3] += kd * vx; dy[4] += kd * vy; dy[5] += kd * vz;
           }
         }
-        for (let i = 6; i < 13; i++) dy[i] = 0;
+        for (let i = 6; i < dy.length; i++) dy[i] = 0;
       };
-      rk4Step(f, this.t, y, dt, w0);
+      if (this._dpCoast) this._dpCoastStep(f, dt); else rk4Step(f, this.t, y, dt, w0);
       this._slewAttitude(dt, ctx, dirCmd);
       this._evalForces(dt, y, this.tmpOut, 0);
     } else {
@@ -835,6 +844,26 @@ export class Simulation {
     // RCS propellant use
     this._consumeRcs(dt, this.tmpOut.usedRcs);
     this._lastCtx = ctx;
+  }
+
+  /** 2.9: cover the coast step [t, t+dt] exactly with error-controlled Dormand-Prince RK5(4) substeps (translation only, like the RK4 coast). */
+  _dpCoastStep(f, dt) {
+    const y = this.y, w = this._dpWork ??= makeDp45Work(6), y6 = w.y6 ??= new Float64Array(6);
+    const rtol = this.settings.tolerance ?? 1e-13, prev = this._dpH ?? dt;
+    const atol = w.atol ??= new Float64Array(6).fill(rtol);   // absolute floor: tolerance x 1 m and x 1 m/s (relative part dominates in orbit)
+    for (let i = 0; i < 6; i++) y6[i] = y[i];
+    let t = this.t, left = dt, h = dt, fac = 1, rejected = false;
+    f(t, y6, w.k[0]);
+    while (left > 0) {
+      const hh = left <= 1.01 * h ? left : h;   // finish the outer step instead of leaving a sliver
+      const err = dp45Step(f, t, y6, hh, w, rtol, atol, 3);
+      fac = dp45Factor(err, rejected);
+      if (err <= 1 || !Number.isFinite(err) || hh < 1e-6 * dt) { y6.set(w.y5); const k0 = w.k[0]; w.k[0] = w.k[6]; w.k[6] = k0; t += hh; left -= hh; rejected = false; } else rejected = true;
+      h = hh * fac;
+    }
+    for (let i = 0; i < 6; i++) y[i] = y6[i];
+    // a step shortened by an event says nothing against the longer proposal unless its error asked for less than the maximum growth
+    this._dpH = fac === 5 && prev > h ? prev : h;
   }
 
   _slewAttitude(dt, ctx, dirCmd) {
@@ -1284,12 +1313,16 @@ export class Simulation {
     return 2 * P.radius * Math.asin(Math.min(1, Math.sqrt(a)));
   }
 
-  _record(force) {
+  _recordInterval() {
     const n = this.now;
     const powered = this._thrustAnyOn || (n.thrust ?? 0) > 0;
     const inAtm = (n.rho ?? 0) > 1e-10;
     let interval = powered || inAtm || this.landingActive() ? 0.1 : clamp((Number.isFinite(n.period) ? n.period : 600) / 300, 1, 30);
     if (this.onGround && !powered) interval = 1;
+    return interval;
+  }
+  _record(force) {
+    const n = this.now, interval = this._recordInterval();
     if (force || this._forceRecord || this.t - this.lastRecordT >= interval - 1e-9) {
       this.telemetry.push(n);
       this.lastRecordT = this.t; this._forceRecord = false;
