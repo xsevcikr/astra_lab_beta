@@ -12,9 +12,11 @@ const fingerprint = (r) => {
   return createHash('sha256').update(data).digest('hex').slice(0, 16);
 };
 
-test('expendable Falcon 9 validation flight is bit-identical to 2.8 before booster recovery (main 4451cda)', () => {
+// Reference = the same flight on main WITHOUT the booster code: 74701e7dc497fb11 at 4451cda (2.8); a66a882fd0eaf441 at c5c2b7a
+// (DE440 ephemeris and UT1 Earth rotation changed every Earth launch).
+test('expendable Falcon 9 validation flight is bit-identical to the same flight without booster recovery (main c5c2b7a)', () => {
   const r = runValidationFlight('falcon-9');
-  assert.equal(fingerprint(r), '74701e7dc497fb11');
+  assert.equal(fingerprint(r), 'a66a882fd0eaf441');
   assert.equal(r.sim.result.summary.recovery, undefined);
   assert.equal(r.reached, true);
 });

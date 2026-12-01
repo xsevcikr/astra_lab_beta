@@ -195,6 +195,27 @@ Open **Validation > Does it match real missions?** or run `node --test tests/mis
 
 Version 2.0 added the heat-shield jettison (385 kg, 20 s after the chute) and starts powered descent at 1.6 km. The remaining 43 s gap is the real descent's divert manoeuvre and the sky-crane phase (a slow 0.75 m/s lowering), which the model does not fly. The test keeps this row honest: it must stay within 15%.
 
+### Curiosity (MSL) landing in the main simulator (new in 2.9): 7 of 11 graded rows pass
+Mission case `msl-sim`, template "Mars landing (Curiosity)". The whole sequence in the same simulator as a launch: entry at 125 km and 5.845 km/s, lifting entry steered by the Apollo-style bank law, disk-gap-band parachute at Mach 1.7, heat shield and backshell off, powered descent on eight throttled engines, then the last 20 m at a constant 0.75 m/s standing in for the sky crane (one rigid body; the descent stage's fly-away is only logged). Heights are above the ground. Sources: Munk et al. 2013 (MEDLI reconstructed timeline, https://ntrs.nasa.gov/api/citations/20170002212/downloads/20170002212.pdf), Way 2013 (https://ntrs.nasa.gov/api/citations/20130011617/downloads/20130011617.pdf), NASA EDL timeline.
+| What | Published | Simulated | Error | Band | Result |
+|---|---|---|---|---|---|
+| Peak heating, time after entry | 63 s | 66.0 s | +4.8% | +/-10% | pass |
+| Peak deceleration, time after entry | 80.26 s | 79.3 s | -1.2% | +/-10% | pass |
+| Peak deceleration during entry | 12.61 g | 8.40 g | -33.4% | +/-15% | **FAIL** |
+| Parachute opens, time after entry | 259.2 s | 238.8 s | -7.9% | +/-10% | pass |
+| Height at parachute | 12.1 km | 10.2 km | -15.4% | +/-15% | **FAIL** |
+| Speed at parachute | 406.3 m/s | 407.8 m/s | +0.4% | +/-10% | pass |
+| Peak deceleration on the parachute | 6.07 g | 4.84 g | -20.3% | +/-15% | **FAIL** |
+| Heat shield separation, time after entry | 279 s | 248.2 s | -11.0% | +/-10% | **FAIL** |
+| Height at heat shield separation | 10.0 km | 9.1 km | -8.7% | +/-15% | pass |
+| Backshell separation / powered descent start, time after entry | 376 s | 341.2 s | -9.3% | +/-10% | pass |
+| Touchdown, time after entry | 431.6 s | 395.1 s | -8.5% | +/-10% | pass |
+| Mach at parachute (input: trigger) | 1.7 | 1.70 | - | - | context |
+| Height at backshell separation (input: trigger) | 1.7 km | 1.70 km | - | - | context |
+| Touchdown speed (input: sky-crane speed) | 0.75 m/s | 0.73 m/s | - | - | context |
+
+Simulated peak stagnation heat flux (Sutton-Graves, nose radius 1.125 m): 59 W/cm2; not graded (no published stagnation value used). The planar `msl` case above is kept unchanged. Ported to 2.9 from a 2.3-based line; re-run on the 2.8 physics (IAU spin-axis frames, aerodynamic pitch damping, second slosh mode, nose heating) the rows came out the same to the shown digits as on that line. Mars got no new prime meridian in 2.8 and slosh is off by default; why pitch damping and nose heating leave no visible trace was not isolated.
+
 ### Apollo 11 timeline: 9 of 9 pass (band 10%)
 Source: Apollo 11 Mission Report (MSC-00171).
 | Event | Published | Simulated | Error |
@@ -230,6 +251,7 @@ Wind, gusts and the air density can be set per project (Mission Planner, Environ
 - Falcon 9 height was 13.7% over the published 70 m in 1.9. Version 2.0 corrects the fairing (9.1 m cylinder plus the nose, the published 13.1 m includes the nose) and refits the pitch table, so all 8 rows now pass (+8.1% height).
 - Electron burns end 16 to 24% early. The model uses constant thrust and a fitted pitch table, and the stage masses are estimates, so the burn times are not reproduced. The orbit is reached anyway.
 - Curiosity touches down 43 s early (see above): no divert manoeuvre and no sky-crane phase.
+- Curiosity in the main simulator (2.9): the entry deceleration peak is 8.4 g against 12.6 g, because the bank law keeps the lift up through the peak while the real range-control guidance was banking; the parachute then opens 20 s early and 2 km lower, the parachute opening load is 20% low (simple 2 s inflation ramp, assumed drag coefficient) and the assumed Mach 0.8 heat-shield trigger comes 11 s early. Touchdown is 37 s early (-8.5%): no divert, and the sky crane is flown as a single body.
 
 - Atlas V: since 2.4 the RD-180 throttles back (to 82% after 115 s) so the core burns for the published 253 s; the throttle value is tuned, not published. Since 2.9 the Centaur burns twice: burn 1 flies explicit guidance (reach 185 km with zero vertical speed) into a 160 x 185 km parking orbit, the stage coasts once around the Earth and burn 2 circularises at the high point. The flight ends at about 182 x 193 km and is graded SUCCESS (before: one burn, about 182 x 427 km, FAILURE). The parking orbit and the one-orbit coast are a choice of this model; the page gives no Centaur timeline.
 - Ariane 5 ECA: both burn times are within 4% but the payload row is only the necessary condition (200 km orbit, not GTO), and the solid-booster Isp is assumed.

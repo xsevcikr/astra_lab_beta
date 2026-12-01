@@ -62,7 +62,7 @@ Pure functions, used by the Validation page and available to the AI and planner.
 * `circularisationDv`, `rotationBenefit`, `sunSynchronousInclination` (J2 nodal precession equals the Earth's motion about the Sun).
 * `deltaVBudget`: turns the simulator's integrated ideal delta-v and gravity, drag and steering losses into a table that must add up (`ideal - losses = speed gained` for a burn that is powered all the way; coast arcs are shown as a separate line).
 * `synodicPeriod`, `hohmannPhaseAngle`, `lambert` (universal variables), `interplanetaryTransfer` (departure and arrival v-infinity from the real planet positions, burns from circular parking orbits), `findTransferWindows` (scan of the lowest departure C3, i.e. a porkchop plot) and `hohmannWindows` (phase-angle rule). Tested against the textbook Earth-Mars numbers (synodic period 779.9 d, phase angle 44.3 deg, v-infinity 2.94 and 2.65 km/s, 258.8 d) and against the 2018 and 2020 launch windows (`tests/physics-extra.test.js`).
-* Not supported: gravity assists, low-thrust spirals, finite-burn losses in the calculators, planets other than Earth, Moon and Mars. There is no dedicated Mars entry-descent-landing model beyond the simulator's general air, drag, parachute and heating physics, which has not been validated against a real landing.
+* Not supported: gravity assists, low-thrust spirals, finite-burn losses in the calculators, planets other than Earth, Moon and Mars. Mars entry-descent-landing uses the simulator's general air, lift, drag, parachute, heating and powered-descent physics; since 2.9 Curiosity's landing is flown and compared with the reconstructed flight data (validation case `msl-sim`, see VALIDATION.md).
 
 ## Comparison with real rockets
 
