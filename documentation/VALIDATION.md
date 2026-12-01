@@ -59,6 +59,28 @@ Result: SUCCESS - Mission objective achieved. Orbit 199.0 km x 217.7 km. 8 of 8 
 | MECO altitude (context only) | 80.0 km | 59.5 km | -25.7% | - | context |
 | MECO speed in Mach (context only) | 10.0  | 8.5  | -14.7% | - | context |
 
+#### Falcon 9 first-stage return (opt-in, 2.9)
+Run with `runValidationFlight('falcon-9', { recovery: 'asds' | 'rtls' })`. The separated first stage is flown back by `physics/booster-recovery.js`. Published inputs: drone ship 630 km downrange and 60 x 260 kg payload (Spaceflight Now Starlink timeline, 3 June 2020, https://spaceflightnow.com/2020/06/03/timeline-for-falcon-9-launch-with-starlink-satellites/), 3 engines for boostback and entry, 1 for landing, entry burn from 70 to 40 km (https://en.wikipedia.org/wiki/Falcon_9_first-stage_landing_tests), separation-to-boostback gap 13 s (CRS-12 timeline, https://spaceflightnow.com/2017/08/13/timeline-for-spacexs-next-station-cargo-launch/). ESTIMATES (not published): recovery reserve (5 % droneship, 12 % RTLS of the first-stage propellant), drag coefficient 1.0, grid-fin L/D 0.2, entry burn ends at 1,000 m/s, CRS-12 payload 7,103 kg (Dragon 1 dry mass + cargo). Nothing was tuned to the timeline numbers below. Re-run on 2.8 physics (1000 km drag, GMST frames, pitch damping): the numbers are the same as on the 2.5 line to the digits shown.
+
+Droneship (Starlink, June 2020): 3 of 3 pass.
+
+| What | Published | Simulated | Error | Band | Result |
+|---|---|---|---|---|---|
+| MECO time | 152.0 s | 141.5 s | -6.9% | +/-10% | pass |
+| Entry burn complete | 424.0 s | 397.9 s | -6.2% | +/-10% | pass |
+| First-stage landing on the drone ship | 522.0 s | 500.0 s | -4.2% | +/-10% | pass |
+
+Return to launch site (CRS-12, August 2017): 2 of 4 pass.
+
+| What | Published | Simulated | Error | Band | Result |
+|---|---|---|---|---|---|
+| MECO time | 145.0 s | 131.1 s | -9.6% | +/-10% | pass |
+| Boost-back burn begins | 161.0 s | 144.2 s | -10.4% | +/-10% | **FAIL** |
+| Entry burn begins | 369.0 s | 325.1 s | -11.9% | +/-10% | **FAIL** |
+| First-stage landing at Landing Zone 1 | 463.0 s | 419.5 s | -9.4% | +/-10% | pass |
+
+Simulated landings (no published counterpart): droneship 1.75 m/s, 15 m from the target, tilt 2 deg, 745 kg of the 20,540 kg reserve left; RTLS 1.24 m/s, 0.5 m, tilt 0.2 deg, 2,891 kg of 49,305 kg left. The RTLS misses come from the early MECO (the model's stage burns out sooner than the real one, see "First-stage burn time" above; the boost-back starts a published 13 s after separation). The droneship flight needs a 4.6 s aiming burn that the published timeline does not list. The RTLS entry burn lasts only 0.7 s: after the boost-back the stage is already near the 1,000 m/s end speed (estimate) at 70 km. With 22.8 t (the expendable maximum) and either recovery reserve the upper stage no longer reaches orbit (asserted in `tests/booster-recovery.test.js`), so recovery costs payload.
+
 ### Rocket Lab Electron
 
 Result: SUCCESS - Objective achieved. Orbit 496.8 km x 500.1 km. 4 of 8 graded rows within their band, 4 outside.

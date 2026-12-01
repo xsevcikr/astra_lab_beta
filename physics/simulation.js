@@ -27,6 +27,7 @@ import { makeDebris, DebrisTrack } from './debris.js';
 import { HeatingModel, radiativeHeatFlux } from './heating.js';
 import { PogoModel } from './pogo.js';
 import { FlightController, GNC_DEFAULTS } from './gnc.js';
+import { BoosterTrack, destination } from './booster-recovery.js';
 
 const DEG = Math.PI / 180;
 function makeRngLocal(seed) { let a = (seed >>> 0) || 1; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -187,6 +188,14 @@ export class Simulation {
     if (spec) {
       // the jettisoned hardware keeps flying: remember its state so that it can be propagated and drawn (physics/debris.js)
       entry.debris = makeDebris(spec, { t: this.t, body: this.primary.id, r: [this.y[0], this.y[1], this.y[2]], v: [this.y[3], this.y[4], this.y[5]], q: [this.y[6], this.y[7], this.y[8], this.y[9]] }, group, opts);
+    }
+    if (opts.recovery && entry.debris) {
+      const k = opts.recovery, e = k.engine, P = this.primary;
+      const target = destination(this.pad.lat, this.pad.lon, (this.mission.meta?.azimuth ?? 90) * DEG, (k.downrangeKm ?? 0) * 1000, P.radius);
+      entry.debris.tumble = [0, 0, 0];
+      entry.debris.recovery = { ...k, engine: { thrustVac: e.thrustVac, ispVac: e.ispVac, ispSl: e.ispSl, minThrottle: e.minThrottle, ignitions: e.ignitions }, area: Math.PI * spec.diameter ** 2 / 4, target, epoch: this.env.epoch };
+      this.recovery = new BoosterTrack(entry.debris).report;
+      this.log('BOOSTER_RECOVERY', this.recovery.landed ? `Booster lands (${k.mode}): ${this.recovery.speed.toFixed(1)} m/s, ${this.recovery.error.toFixed(0)} m from the target, ${this.recovery.propLeft.toFixed(0)} kg propellant left` : `Booster recovery failed (${k.mode})`, { ...this.recovery });
     }
     this.separations.push(entry);
     if (opts.companion && entry.debris) this.companion = { entry, track: new DebrisTrack(entry.debris), groups: spec.groups };
@@ -1460,7 +1469,7 @@ export class Simulation {
         maxQ: this.monitor.maxes.q, maxG: this.monitor.maxes.gload, maxAlt: this.summaryMax.alt ?? 0, maxMach: this.monitor.maxes.mach, maxAoA: this.monitor.maxes.aoa, maxQAlpha: this.monitor.maxes.qAlpha,
         maxStructRatio: this.monitor.maxes.structRatio, maxHeatFlux: this.monitor.maxes.heatFlux, maxNoseTemp: this.monitor.maxes.tempLead,
         finalMass: n.mass, propellantLeft: n.propMass, finalOrbit: { apo: n.apo, peri: n.peri, ecc: n.ecc, incl: n.incl, period: n.period, primary: this.primary.id },
-        deltaV: { ...this.budget }, separations: [...this.separations], stageReserves: [...(this.fv.discardLog ?? [])], touchdown: this.touchdown ?? null,
+        deltaV: { ...this.budget }, separations: [...this.separations], stageReserves: [...(this.fv.discardLog ?? [])], touchdown: this.touchdown ?? null, ...(this.recovery ? { recovery: this.recovery } : {}),
         liftoffTime: this.tLiftoff, dataDownlinkedBits: this.fv.dataDownlinked, linkTimeS: this.commStats.linkTime, steps: this.stepCount,
         heating: this.heating.summary(), pogo: this.settings.pogo ? { ...this.pogo.peak } : null, gnc: this.fc ? this.fc.summary() : null,
       },
