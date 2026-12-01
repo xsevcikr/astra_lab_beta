@@ -12,6 +12,7 @@ import { runSelect, currentRunId, noRunHint } from '../lib/runpick.js';
 import { CHANNEL_META } from '../../physics/telemetry.js';
 import { plainOf } from '../lib/channel-plain.js';
 import { cleanColumn } from '../../src/core/numfmt.js';
+import { mapOverlay } from '../lib/groundmap.js';
 
 export default {
   id: 'replay', title: 'Replay', fill: true,
@@ -57,7 +58,8 @@ export default {
       const res = record.result ?? {};
       const verdict = h('div', { class: `callout ${res.status === 'SUCCESS' ? 'ok' : 'bad'}`, style: { position: 'absolute', right: '10px', top: '46px', maxWidth: '300px' } }, statusBadge(res.status), h('span', { class: 'std-only' }, ' ', res.reason ?? ''));
       const evPop = h('div', { class: 'hud-right', style: { top: '92px' } });
-      stage.overlay.append(verdict, evPop);
+      const gmap = mapOverlay(h); let lastMap = 0;
+      stage.overlay.append(verdict, evPop, gmap.el);
       offTools?.(); offTools = installViewTools({ overlay: stage.overlay, layout: wrap, hud: hud.el, cockpit: cockpit.el });
       // ---- graphs
       const cA = h('canvas', { class: 'chart', style: { height: '124px' } }), cB = h('canvas', { class: 'chart', style: { height: '124px' } });
@@ -85,7 +87,7 @@ export default {
         playBtn, h('button', { class: 'btn', id: 'rp-restart', onclick: () => { rp.restart(); sync(); } }, 'Restart'),
         h('button', { class: 'btn small std-only', title: 'Back 5 s', onclick: () => rp.seek(rp.t - 5) }, '−5 s'), h('button', { class: 'btn small std-only', title: 'Forward 5 s', onclick: () => rp.seek(rp.t + 5) }, '+5 s'),
         h('span', { class: 'muted' }, 'Faster'), speedBtns, spd, h('label', { class: 'row std-only', style: { gap: '4px' } }, loopCb, h('span', { class: 'muted' }, 'loop')),
-        timeLbl, scrub);
+        gmap.button, timeLbl, scrub);
       syncSpeed();
       // scrub-bar markers
       const markBar = h('div', { style: { position: 'relative', height: '8px', margin: '0 12px', background: 'var(--panel-2)' } });
@@ -121,6 +123,7 @@ export default {
           lastUi = now; hud.update(f); { const cur = moments.filter((m) => m.t <= rp.t).pop(); sHud.update(f, cur ? cur.label : 'Ready', fuel0 > 0 ? f.propMass / fuel0 : NaN); } timeLbl.textContent = `${fmtTime(rp.t)} / ${fmtTime(rp.duration)}`;
           if (document.activeElement !== scrub) scrub.value = Math.round(rp.fraction * 1000);
           for (const c of chartsEl) c.setCursor(rp.t);
+          if (now - lastMap > 400) { lastMap = now; gmap.draw({ tel, frame: f, env: record.environment }); }
           // most recent event popup
           const evs = rp.eventsUpTo(); const last = evs.filter((e) => e.kind !== 'EVENT_DONE').pop();
           const idx = last ? evs.indexOf(last) : -1;

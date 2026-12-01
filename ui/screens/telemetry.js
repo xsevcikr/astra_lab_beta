@@ -13,6 +13,7 @@ import { runSelect, currentRunId, noRunHint } from '../lib/runpick.js';
 import { plainOf } from '../lib/channel-plain.js';
 import { cleanColumn } from '../../src/core/numfmt.js';
 import { dashboardCards, keyMoments, plainTime } from '../../src/core/plain-metrics.js';
+import { drawGroundMap, MAP_LEGEND } from '../lib/groundmap.js';
 
 const PRESETS = [
   ['Flight', [['alt', 'speed'], ['vSpeed', 'hSpeed'], ['gload'], ['mass', 'propMass']]],
@@ -32,7 +33,7 @@ export default {
     const S = { runId: currentRunId(app, params), graphs: PRESETS[0][1].map((c) => [...c]), active: 0, preset: 'Flight', live: false, tel: null, record: null, more: false };
     if (app.live && !app.live.finished && params?.live) S.live = true;
     const page = h('div', { class: 'fd-page' }); root.append(page);
-    let charts = [], cards = [], timer = 0, disposed = false;
+    let charts = [], cards = [], timer = 0, disposed = false, mapCanvas = null;
     const imperial = () => unitState.system === 'imperial';
     const isRover = () => ((S.live ? app.live?.sim?.vehicleDef?.type : S.record?.vehicle?.type) ?? '') === 'rover';
 
@@ -53,6 +54,18 @@ export default {
     function exportCsv() {
       const ids = [...new Set(S.graphs.flat())]; const csv = S.tel.toCSV(['t', ...ids.filter((i) => i !== 't')]);
       saveFile(app, `telemetry-${(S.record?.name ?? 'live').replace(/[^\w.-]+/g, '_')}.csv`, csv, 'text/csv');
+    }
+
+    // ---------------------------------------------------------------- ground track map
+    function mapPanel() {
+      mapCanvas = h('canvas', { class: 'gt-canvas', id: 'fd-map' });
+      const csv = () => saveFile(app, `groundtrack-${(S.record?.name ?? 'live').replace(/[^\w.-]+/g, '_')}.csv`, S.tel.toCSV(['t', 'lat', 'lon', 'alt', 'primary']), 'text/csv');
+      return h('div', { class: 'panel fd-map-panel' }, h('header', { class: 'panel-head' }, h('h3', null, 'Ground track'), h('div', { class: 'panel-actions' }, h('button', { class: 'btn small', id: 'fd-map-csv', onclick: csv }, 'Export track CSV'))),
+        h('div', { class: 'panel-body' }, mapCanvas, h('p', { class: 'muted gt-legend' }, MAP_LEGEND)));
+    }
+    function drawMap() {
+      if (!mapCanvas || !S.tel?.count) return;
+      drawGroundMap(mapCanvas, { tel: S.tel, frame: S.tel.row(S.tel.count - 1), env: S.live ? app.live?.sim.env : S.record?.environment });
     }
 
     // ---------------------------------------------------------------- the six cards
@@ -145,15 +158,16 @@ export default {
     }
 
     function render() {
-      clear(page); charts = []; cards = [];
+      clear(page); charts = []; cards = []; mapCanvas = null;
       page.append(head());
       if (!S.tel && !S.live) { page.append(noRunHint(app)); return; }
       if (!S.tel?.count) { page.append(emptyState('No data yet', S.live ? 'Numbers appear soon.' : 'No data in this flight.')); return; }
       page.append(cardsView());
       const mv = momentsView(); if (mv) page.append(mv);
+      page.append(mapPanel());
       page.append(morePanel());
       if (atLeast(app.settings.mode, 'expert') && S.tel?.count) page.append(rawTelemetryPanel(app, S.tel, S.record?.name ?? 'live'));
-      fillCards(); drawAll();
+      fillCards(); drawAll(); drawMap();
     }
     load().then(() => { if (!disposed) render(); });
     let lastMoments = -1;
@@ -162,11 +176,11 @@ export default {
       S.tel = app.live.sim.telemetry;
       if (app.live.finished) { S.live = false; S.runId = app.live.runId; load().then(render); return; }
       if (!cards.length && S.tel.count > 2) { render(); return; }
-      fillCards(); drawAll();
+      fillCards(); drawAll(); drawMap();
       const n = app.live.sim.events.length; if (n !== lastMoments) { lastMoments = n; const old = page.querySelector('#fd-moments'); const mv = momentsView(); if (old && mv) old.replaceWith(mv); else if (mv && !old) page.querySelector('#fd-cards')?.after(mv); }
     }, 700);
     const off = app.on('run-deleted', () => { S.runId = currentRunId(app, {}); load().then(render); });
-    const ro = new ResizeObserver(() => { cards.forEach((c) => c.chart.draw()); charts.forEach((c) => c.draw()); }); ro.observe(page);
+    const ro = new ResizeObserver(() => { cards.forEach((c) => c.chart.draw()); charts.forEach((c) => c.draw()); drawMap(); }); ro.observe(page);
     return () => { disposed = true; clearInterval(timer); off(); ro.disconnect(); };
   },
 };

@@ -5,6 +5,7 @@ import { DebrisTrack } from '../../physics/debris.js';
 import { getBody, latLonFromInertial } from '../../physics/bodies.js';
 import { elementsFromState } from '../../physics/orbital.js';
 import { orbitResultText } from './orbit-goal.js';
+import { trackFromTelemetry, commWindows, stationsFor } from './groundtrack.js';
 
 const fmt = (v, d = 1) => (Number.isFinite(v) ? Number(v).toFixed(d) : '–');
 const km = (m) => `${fmt(m / 1000, 1)} km`;
@@ -127,6 +128,16 @@ export function compareMetrics(ma, mb) {
   return { rows, failuresFixed: [...fa].filter((c) => !fb.has(c)), failuresIntroduced: [...fb].filter((c) => !fa.has(c)), failuresRemaining: [...fa].filter((c) => fb.has(c)) };
 }
 export { CHANNEL_META };
+
+/**
+ * Communication windows per ground station (the project's own station + the built-in NSN / DSN / ESTRACK list), computed from the
+ * recorded lat / lon / altitude while the craft flies around Earth, with the station's minimum elevation (default 5 deg).
+ * @returns [{station, name, start, end, duration, maxElev}] mission times in s, elevation in deg
+ */
+export function commWindowsForRun(record, tel) {
+  const env = record.environment ?? {};
+  return commWindows(trackFromTelemetry(tel, 'earth'), stationsFor(env), { radius: getBody('earth').radius, minElevDeg: env.groundStation?.minElevationDeg ?? 5 });
+}
 
 /**
  * Where do the jettisoned stages and fairings go? Each piece is flown on with gravity and drag (physics/debris.js) from the state

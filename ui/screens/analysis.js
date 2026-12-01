@@ -6,8 +6,8 @@ import { runFormulas, runBudgetPanel, trajectoryPanel, rawTelemetryPanel, monteC
 import { t } from '../../src/core/i18n.js';
 import { drawBars } from '../lib/charts.js';
 import { show, showKm, conv } from '../lib/units.js';
-import { runMetrics, findings, timeline, compareMetrics, debrisReport } from '../../src/core/run-analysis.js';
-import { buildReport, reportToHTML, reportToPDF, reportToCSV, metricsToCSV, debrisRows } from '../../src/core/report.js';
+import { runMetrics, findings, timeline, compareMetrics, debrisReport, commWindowsForRun } from '../../src/core/run-analysis.js';
+import { buildReport, reportToHTML, reportToPDF, reportToCSV, metricsToCSV, debrisRows, commWindowRows } from '../../src/core/report.js';
 import { runSelect, currentRunId, noRunHint } from '../lib/runpick.js';
 import { orbitResultText } from '../../src/core/orbit-goal.js';
 import { reportCard, plainTime } from '../../src/core/plain-metrics.js';
@@ -150,6 +150,13 @@ export default {
         h('table', null, h('thead', null, h('tr', null, ['Piece', 'Mass', 'Separated', 'Outcome'].map((t) => h('th', null, t)))), h('tbody', null, rows.map((r) => h('tr', null, r.map((c) => h('td', null, c)))))),
         h('p', { class: 'muted', style: { fontSize: '12px', margin: 0 } }, 'Each piece is flown on with gravity and drag from its recorded state (nominal separation velocity, tumbling drag). Winds and lift are not modelled, so this is an estimate, not a range-safety clearance.')));
     }
+    function commPanel() {
+      const rows = commWindowRows(commWindowsForRun(S.data.record, S.data.telemetry));
+      if (!rows.length) return null;
+      return panel('Communication windows', h('div', { class: 'col', id: 'comm-windows' },
+        h('table', null, h('thead', null, h('tr', null, ['Station', 'Start', 'End', 'Duration', 'Max elevation'].map((t) => h('th', null, t)))), h('tbody', null, rows.map((r) => h('tr', null, r.map((c) => h('td', null, c)))))),
+        h('p', { class: 'muted', style: { fontSize: '12px', margin: 0 } }, 'Times the craft was above the minimum elevation, from the recorded latitude, longitude and altitude (your station plus NASA NSN / DSN and ESA ESTRACK stations). Geometry only: the link budget decides whether data actually flows.')));
+    }
     function timelinePanel() {
       const { tl } = S.data;
       return panel('Mission timeline', h('ul', { class: 'timeline' }, tl.map((e) => h('li', null, h('span', { class: 'mono muted' }, fmtTime(e.t) + '  '), e.text))));
@@ -207,7 +214,7 @@ export default {
       }
       else if (S.tab === 'expert') wrap.append(rawTelemetryPanel(app, S.data.telemetry, S.data.record.name), monteCarloPanel(app), physicsOptionsPanel(app));
       else if (S.tab === 'failures') wrap.append(failuresPanel());
-      else if (S.tab === 'metrics') wrap.append(h('div', { class: 'grid g2' }, metricsPanel(), timelinePanel()), debrisPanel());
+      else if (S.tab === 'metrics') wrap.append(h('div', { class: 'grid g2' }, metricsPanel(), timelinePanel()), debrisPanel(), commPanel());
       else if (S.tab === 'compare') { const p = await comparePanel(); if (S.tab === 'compare') wrap.append(p); }
       else wrap.append(exports(), panel('What the report contains', h('p', { class: 'muted' }, 'Verdict, findings, design, timeline, failures with causes and fixes, eight charts, and the modelling assumptions.')));
     }
