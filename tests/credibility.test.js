@@ -62,7 +62,6 @@ test('rows that were tuned to match are labelled calibrated and the steering-fit
   assert.equal(VEHICLE_ROWS['saturn-v'].s1CutoffAlt.role, 'calibrated');
   assert.equal(VEHICLE_ROWS['new-shepard'].maxAlt.role, 'calibrated');     // throttle tuned to the published apogee
   assert.equal(VEHICLE_ROWS['atlas-v-551'].s1Burn.role, 'calibrated');     // RD-180 throttle tuned to the burn time
-  assert.equal(VEHICLE_ROWS.vega.reachedOrbit.role, 'calibrated');         // first-stage pitch table tuned to save propellant
   // 3.0: the others reach orbit by closed-loop guidance; a prediction has to say that its first-stage table was not fitted
   for (const V of VALIDATION_VEHICLES) {
     const u = VEHICLE_ROWS[V.id].reachedOrbit;
@@ -131,7 +130,7 @@ test('the headline counts predictions only and lists every failure', () => {
   assert.ok(pred.every((r) => r.role === 'prediction' && r.kind === 'graded'));
   assert.ok(H.notEvidence > H.predictions.total, 'most graded rows are not independent predictions, and the page says so');
   for (const c of REP.cases) {
-    if (!c.outcome.ok) assert.ok(H.failures.some((f) => f.caseId === c.id && f.severity === 'failure'), `${c.id} failed and must be listed`);
+    if (!c.outcome.ok) assert.ok(H.failures.some((f) => f.caseId === c.id && f.severity === (c.kind === 'vehicle' ? 'failure' : 'band')), `${c.id} failed and must be listed`);
     if (c.dispersed?.n && c.dispersed.rate < 0.8) assert.ok(H.failures.some((f) => f.caseId === c.id && f.severity === 'robustness'), `${c.id} is fragile and must be listed`);
   }
   for (const r of REP.cases.flatMap((c) => c.rows.map((x) => ({ ...x, c: c.id })))) {

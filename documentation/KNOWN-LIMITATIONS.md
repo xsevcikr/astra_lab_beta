@@ -7,7 +7,7 @@ Read this before you rely on any number. ASTRA LAB is a simplified engineering l
 * **Apollo 11:** entry to splashdown is about a minute shorter than flown (the crew steered to a point farther away to avoid a storm; the model has no such target), and the lunar orbit insertion burn is about 2 % smaller. The burn home is about 10 % larger than flown (1,106 against 1,001 m/s), just outside its band.
 * **Input data:** only the Saturn V (NASA flight evaluation report) and Electron (maker's payload guide) take their main masses and thrust from the maker or a flight report. The other seven use the numbers on Wikipedia pages, which are linked in the app.
 * **New Shepard** has two throttle values tuned to its published apogee and top speed. It flies only 6 km above the 100 km line, so about a quarter of the slightly weaker or heavier copies stay below it.
-* **First stages** still fly a stored pitch table, as real rockets do in thick air. The tables of the Saturn V, Electron and Vega are fitted or tuned; the others are plain round numbers.
+* **First stages** still fly a stored pitch table, as real rockets do in thick air. The tables of the Saturn V and Electron are fitted; the others are plain round numbers.
 * **Orientation:** nutation has only the main terms (good to about an arcsecond) and polar motion (up to 15 m on the ground) is not modelled. The Moon uses the IAU mean-axis formula, not the DE440 libration angles.
 * **Space weather** is stored per day; the 3-hour changes inside a storm are not used. After the last stored day the user has to type in a value.
 * No outside engineer has reviewed the simulator and it has not yet predicted a launch before it flew.

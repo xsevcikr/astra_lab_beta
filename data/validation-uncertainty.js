@@ -105,7 +105,7 @@ export const VEHICLE_ROWS = {
     s1Burn: { role: 'consistency', rel: 0.033, basis: 'Infobox 107 s, stage table 114 s (half the difference as the error bar).' },
     s2Burn: { role: 'consistency', rel: 0.037, basis: 'Infobox 71.6 s, stage table 77 s (half the difference as the error bar).' },
     s3Burn: { role: 'consistency', rel: 0.03, basis: 'Infobox 117 s, stage table 120 s.' },
-    reachedOrbit: { role: 'calibrated', basis: 'Published 1,430 kg to 700 km polar. The pitch table of the first two stages was tuned to save propellant for this payload.' },
+    reachedOrbit: { role: 'prediction', basis: 'Published 1,430 kg to 700 km polar. Plain round-number pitch table for the first stage, then closed-loop guidance to orbit; nothing was fitted.' },
     liftoffMassCtx: { role: 'build', rel: 0.02, basis: NOMINAL },
   },
   'pslv-xl': {

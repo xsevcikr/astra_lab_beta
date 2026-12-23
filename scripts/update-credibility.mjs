@@ -3,6 +3,7 @@
 // opens instantly; its "Fly again" buttons recompute live. Re-run after any physics, vehicle or validation-data change:
 //   node scripts/update-credibility.mjs            (24 dispersed flights per rocket, about 5 minutes)
 //   REPORT=1 node scripts/update-credibility.mjs   (no flights: only the evidence counts and the document, from the stored results)
+//   node scripts/update-credibility.mjs vega      (only this one is flown again; the rest is kept from the stored results)
 //   N=8 node scripts/update-credibility.mjs        (quicker, wider error bars on the error bars)
 import { writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -41,8 +42,8 @@ if (process.env.CREDIBILITY_ITEM) {   // child process: one item (or one dispers
   await new Promise((done) => process.stdout.write(out, done));
   process.exit(0);
 }
-const stored = process.env.REPORT ? (await import('../data/credibility-results.js')).CREDIBILITY_RESULTS : null;
-const items = stored ? [] : [...VEHICLE_IDS, ...MISSION_CASES.map((c) => c.id)].filter((id) => !only.length || only.includes(id)), results = {};
+const stored = process.env.REPORT || only.length ? (await import('../data/credibility-results.js')).CREDIBILITY_RESULTS : null;
+const items = process.env.REPORT ? [] : [...VEHICLE_IDS, ...MISSION_CASES.map((c) => c.id)].filter((id) => !only.length || only.includes(id)), results = {};
 const nDraws = (id) => Math.round(N * (MISSION_DISPERSED[id] ?? 0));
 const queue = items.flatMap((id) => [id, ...Array.from({ length: nDraws(id) }, (_, i) => `${id}#${i}`)]).sort((a, b) => b.startsWith('apollo11') - a.startsWith('apollo11'));   // the longest first
 await Promise.all(Array.from({ length: Math.min(os.availableParallelism(), 8) }, async () => {
@@ -55,10 +56,12 @@ await Promise.all(Array.from({ length: Math.min(os.availableParallelism(), 8) },
     else { const g = r.rows.filter((x) => x.kind === 'graded'); console.log(`${id.padEnd(14)} ${g.filter((x) => x.status === 'pass').length}/${g.length} in band  ${took}`); }
   }
 }));
-const studies = stored?.studies ?? VEHICLE_IDS.filter((id) => results[id]).map((id) => results[id]), missions = stored?.missions ?? MISSION_CASES.filter((c) => results[c.id]).map((c) => {
+for (const s of stored?.studies ?? []) results[s.id] ??= s;
+const studies = VEHICLE_IDS.filter((id) => results[id]).map((id) => results[id]), missions = MISSION_CASES.map((c) => {
+  if (!results[c.id]) return stored?.missions.find((m) => m.C.id === c.id);
   const rows = results[c.id].rows, keys = [...new Set(rows.map((r) => r.metric))], runs = Array.from({ length: nDraws(c.id) }, (_, i) => results[`${c.id}#${i}`]);
   return { ...results[c.id], ...(runs.length && { runs: runs.map((m) => Object.fromEntries(keys.map((k) => [k, m[k] == null ? null : +m[k].toPrecision(7)]))) }) };
-});
+}).filter(Boolean);
 
 // evidence for the verification / management factors
 const testDir = path.join(root, 'tests');

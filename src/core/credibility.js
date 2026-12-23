@@ -225,7 +225,7 @@ export function headline(cases) {
   const notEvidence = all.filter((r) => !r.evidence && r.kind === 'graded');
   const failures = [];
   for (const c of cases) {
-    if (!c.outcome.ok) failures.push({ caseId: c.id, caseName: c.name, what: c.kind === 'vehicle' ? `The nominal flight FAILED: ${c.outcome.reason || c.outcome.status}` : c.outcome.reason, severity: 'failure' });
+    if (!c.outcome.ok) failures.push({ caseId: c.id, caseName: c.name, what: c.kind === 'vehicle' ? `The nominal flight FAILED: ${c.outcome.reason || c.outcome.status}` : c.outcome.reason, severity: c.kind === 'vehicle' ? 'failure' : 'band' });
     if (c.dispersed && c.dispersed.n && c.dispersed.rate < 0.8) failures.push({ caseId: c.id, caseName: c.name, what: robustnessText(c), severity: 'robustness' });
   }
   for (const r of pred) {

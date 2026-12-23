@@ -19,7 +19,7 @@ In thick air every rocket flies a stored pitch table, like real ones. From the s
 
 ## Tuned values
 These are not published. Each was chosen so that one published result matches, and that row counts as calibration, not as evidence.
-- First-stage pitch tables of the Saturn V (flown altitude, speed and path angle), Electron (height at second-stage ignition) and Vega (propellant left).
+- First-stage pitch tables of the Saturn V (flown altitude, speed and path angle) and Electron (height at second-stage ignition).
 - Atlas V: the RD-180 throttle after the boosters leave (82 %), for the published 253 s burn.
 - New Shepard: two throttle values, for the published apogee and top speed.
 - Curiosity: the bank angle, for the landing longitude.
@@ -154,9 +154,9 @@ Steering: Plain round-number pitch table while the boosters burn (not published,
 
 ### Vega
 
-Result: SUCCESS - Mission objective achieved. Orbit 693.0 km x 700.3 km. 4 of 4 graded rows within their band, 0 outside.
+Result: SUCCESS - Mission objective achieved. Orbit 693.0 km x 700.1 km. 4 of 4 graded rows within their band, 0 outside.
 
-Steering: Pitch table for the first two stages TUNED to save propellant (not published data); closed-loop guidance from the third stage on, then a second AVUM burn at 700 km.
+Steering: Plain round-number pitch table for the first stage (not published, not fitted); closed-loop guidance from the second stage on, then a second AVUM burn at 700 km.
 
 | What | Published | Simulated | Error | Band | Result |
 |---|---|---|---|---|---|

@@ -160,7 +160,7 @@ export default {
       if (!H.failures.length) return h('div', { class: 'callout ok' }, h('b', null, 'No failures. '), 'Every flight succeeded and every prediction is inside its error bars.');
       return h('ul', { class: 'cred-fails', id: 'cred-failures' }, H.failures.map((f) => h('li', { class: f.severity, 'data-case': f.caseId },
         h('span', { class: 'ic', 'aria-hidden': 'true' }, f.severity === 'robustness' ? '!' : '✕'),
-        h('div', null, h('b', null, `${f.caseName}: `), f.what, '.', h('span', { class: 'muted' }, f.severity === 'robustness' ? ' (robustness)' : f.severity === 'failure' ? ' (flight failed)' : ' (prediction)')))));
+        h('div', null, h('b', null, `${f.caseName}: `), f.what, '.', h('span', { class: 'muted' }, f.severity === 'robustness' ? ' (robustness)' : f.severity === 'failure' ? ' (flight failed)' : f.severity === 'band' ? ' (wide band)' : ' (prediction)')))));
     }
 
     function factors(C) {

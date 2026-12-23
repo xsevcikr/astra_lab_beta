@@ -613,9 +613,9 @@ export const VALIDATION_VEHICLES = [
   {
     id: 'vega', name: 'Vega', short: 'Vega', build: buildVega, rows: VEGA_ROWS,
     flight: { altitude: 700e3, inclination: 90, insertion: 'hohmann', kickAngle: 2, kickAlt: 150, insertionAlt: 90000, stageDelays: { stage2: 2, stage3: 2, stage4: 4 }, maxTime: 6000, site: 'kourou',
-      pitch: [[0,90],[10,90],[25,79.1],[50,51.7],[80,36.5],[115,28.3],[190,10]],
-      extraEvents(mission) { mission.events.push(predictive('ign3', 200e3, mission, { apoAlt: 700e3, inclination: 90 })); } },
-    pitchLabel: 'Pitch table for the first two stages TUNED to save propellant (not published data); closed-loop guidance from the third stage on, then a second AVUM burn at 700 km.',
+      pitch: [[0,90],[10,90],[25,80],[50,60],[80,45],[110,35]],
+      extraEvents(mission) { mission.events.push(predictive('ign2', 200e3, mission, { apoAlt: 700e3, inclination: 90 })); } },
+    pitchLabel: 'Plain round-number pitch table for the first stage (not published, not fitted); closed-loop guidance from the second stage on, then a second AVUM burn at 700 km.',
     summary: 'Three solid-propellant stages and a small liquid upper stage (AVUM).',
     assumptions: [
       'Masses, thrust, Isp and burn times come from the Vega page. Where the infobox and the stage table differ (burn times, empty masses) the infobox is used and the difference is stated in the row.',
