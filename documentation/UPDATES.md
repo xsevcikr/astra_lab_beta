@@ -5,7 +5,7 @@ ASTRA LAB can update itself, but only when you tell it where to look. By default
 ## What you do
 1. Put the files that the Windows build makes (`ASTRA LAB Setup <version>.exe`, its `.blockmap` and `latest.yml`, all in `build/dist`) on a web page that you control, for example `https://example.org/astra-lab/`. A GitHub release of this project also works: type `github:owner/repo`.
 2. In ASTRA LAB open **Settings > Updates**, type the address and press **Check now**. Tick the box if you want a check 20 seconds after every start.
-3. When a newer version exists the panel says so. **Download the update** fetches it; **Restart and install** closes the app, installs it and starts the new version. Your projects are in `Documents\ASTRA-LAB` and are not touched.
+3. When a newer version exists the panel says so. **Download the update** fetches it; **Restart and install** closes the app, installs it and starts the new version. Closing the app yourself does not install the update; after the next start press **Check now** and the button is back (3.0.1). Your projects are in `Documents\ASTRA-LAB` and are not touched.
 
 ## Safety
 * The address must start with `https://` (or `github:`). Anything else is refused.

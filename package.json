@@ -1,7 +1,7 @@
 {
   "name": "astra-lab",
   "productName": "ASTRA LAB",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "ASTRA LAB - aerospace engineering and simulation laboratory (vehicle designer, physics simulator, mission control, AI engineer)",
   "author": "ASTRA LAB",
   "license": "MIT",

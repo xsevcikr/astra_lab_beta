@@ -66,6 +66,11 @@ test('disk bridge: a briefly locked file (Windows antivirus / indexer, EPERM) is
     assert.ok(!fs.readdirSync(path.join(DATA, 'projects', 'lock')).some((f) => f.endsWith('.tmp')), 'no leftover .tmp');
   } finally { fs.promises.rename = real; }
 });
+test('disk bridge: saves of the same file at the same moment all succeed and the last one wins', async () => {
+  await Promise.all(Array.from({ length: 12 }, (_, i) => call('storage:writeText', 'settings/app.json', JSON.stringify({ i, pad: 'x'.repeat(5000 * (12 - i)) }))));
+  assert.equal(JSON.parse(await call('storage:readText', 'settings/app.json')).i, 11);
+});
+
 test('disk bridge: path traversal, absolute paths and drive letters are rejected', async () => {
   for (const bad of ['../evil.txt', 'projects/../../evil.txt', '/etc/passwd', 'C:\\Windows\\win.ini', 'C:/x', 'a\0b', '..\\x', 'projects/a<b', '']) {
     await assert.rejects(call('storage:writeText', bad, 'x'), undefined, `should reject ${JSON.stringify(bad)}`);
