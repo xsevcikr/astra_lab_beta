@@ -29,6 +29,10 @@ import { PogoModel } from './pogo.js';
 import { FlightController, GNC_DEFAULTS } from './gnc.js';
 import { BoosterTrack, destination } from './booster-recovery.js';
 
+/** Linear interpolation in a [[x, y], ...] table, held constant beyond its ends. */
+const interp = (t, x) => { if (x <= t[0][0]) return t[0][1]; for (let i = 1; i < t.length; i++) if (x <= t[i][0]) return t[i - 1][1] + (t[i][1] - t[i - 1][1]) * (x - t[i - 1][0]) / (t[i][0] - t[i - 1][0]); return t[t.length - 1][1]; };
+
+
 const DEG = Math.PI / 180;
 function makeRngLocal(seed) { let a = (seed >>> 0) || 1; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 export const DEFAULT_SETTINGS = {
@@ -64,6 +68,7 @@ export class Simulation {
     this.home = getBody(this.env.body);
     const snd = this.env.sounding;                                                                                                    // 2.5: a real weather-balloon day (src/core/sounding.js)
     if (snd?.points?.length > 5 && this.home.atmosphere?.model === 'us76') this.home = { ...this.home, atmosphereModel: new Atmosphere({ ...this.home.atmosphere, profile: 'sounding', sounding: snd }) };
+    else if (this.env.atmosphereLayers && this.home.atmosphere) this.home = { ...this.home, atmosphereModel: new Atmosphere({ ...this.home.atmosphere, ...this.env.atmosphereLayers, model: 'layers', g0: this.home.mu / this.home.radius ** 2, radius: this.home.radius }) };   // 3.0: the air of one particular day
     else if (this.env.atmosphereProfile === 'tropical' && this.home.atmosphere?.model === 'us76') this.home = { ...this.home, atmosphereModel: new Atmosphere({ ...this.home.atmosphere, profile: 'tropical' }) };   // 2.4: a warm tropical day instead of the standard atmosphere
     // 2.1 environment: wind and air-density scaling (both off by default, so existing results do not change)
     const wd = this.env.wind, dsc = Number(this.env.densityScale);
@@ -285,10 +290,10 @@ export class Simulation {
     const comps = fv.presentComponents();
     const D = Math.max(lay.maxDiameter, 0.05), L = Math.max(lay.length, 0.1);
     let cnFins = 0, xFins = 0, finArea = 0;
-    let noseKey = 'flat', hasShield = false, liftToDrag = 0, capsuleShield = false;
+    let noseKey = 'flat', hasShield = false, liftToDrag = 0, capsuleShield = false, caTable = null, ldTable = null;
     for (const c of comps) {
       if (c.kind === 'fin') { const cn = (c.cnAlpha ?? 2.5) * (c.count ?? 1); cnFins += cn; xFins += cn * (lay.placements.get(c.id)?.xc ?? 0); }
-      if (c.kind === 'heat_shield') { hasShield = true; if (c.liftToDrag > 0) { liftToDrag = Math.max(liftToDrag, c.liftToDrag); capsuleShield = true; } }
+      if (c.kind === 'heat_shield') { hasShield = true; if (c.liftToDrag > 0) { liftToDrag = Math.max(liftToDrag, c.liftToDrag); capsuleShield = true; caTable = c.caTable ?? caTable; ldTable = c.ldTable ?? ldTable; } }
     }
     // The shape that meets the air is the last part that is stacked. Loose internal parts (a battery with no container) are listed after it in the
     // layout; up to 2.9 such a battery hid the nose, and the rocket flew with the drag of a flat plate (2.6 x too much).
@@ -305,7 +310,7 @@ export class Simulation {
       planform: (L * D) / ((Math.PI * D * D) / 4),
       noseFactor: NOSE_FACTORS[noseKey] ?? 2.6,
       baseFactor: hasShield ? NOSE_FACTORS.capsule : 3.0,
-      liftToDrag, capsuleShield,
+      liftToDrag, capsuleShield, caTable, ldTable,
     };
     this.fv.updateLeadNode();
   }
@@ -383,7 +388,7 @@ export class Simulation {
       mach = speed / aSound; qd = 0.5 * rho * speed * speed;
       const CA0 = axialCoeff(mach);
       const powered = c && c.Tvac > 0;
-      const CA = (g.capsuleShield && cosA < 0) ? capsuleCoeff(mach) : CA0 * (cosA >= 0 ? g.noseFactor : g.baseFactor) * (powered ? 0.88 : 1);
+      const CA = (g.capsuleShield && cosA < 0) ? capsuleCoeff(mach, g.caTable) : CA0 * (cosA >= 0 ? g.noseFactor : g.baseFactor) * (powered ? 0.88 : 1);
       const fa = -qd * g.Sref * CA * cosA;
       const up = [u[0] - cosA * ax[0], u[1] - cosA * ax[1], u[2] - cosA * ax[2]];
       const sinA = len(up);
@@ -414,7 +419,7 @@ export class Simulation {
           e1x /= e1l; e1y /= e1l; e1z /= e1l;
           const e2x = u[1] * e1z - u[2] * e1y, e2y = u[2] * e1x - u[0] * e1z, e2z = u[0] * e1y - u[1] * e1x;
           const bank = this._bank ?? 0, cb = Math.cos(bank), sb = Math.sin(bank);
-          const Lf = g.liftToDrag * drag * Math.min(1, speed / 80);
+          const Lf = (g.ldTable ? interp(g.ldTable, mach) : g.liftToDrag) * (this._liftScale ?? 1) * drag * Math.min(1, speed / 80);
           Fx += Lf * (cb * e1x + sb * e2x); Fy += Lf * (cb * e1y + sb * e2y); Fz += Lf * (cb * e1z + sb * e2z);
           lift += Lf;
         }
@@ -615,12 +620,17 @@ export class Simulation {
     for (const p of this.fv.parachutes) {
       const c = this.fv.byId.get(p.id);
       if (!c || !this.fv.present(c)) continue;
+      const lag = c.deployDelay ?? 0, area = (c.dragArea ?? 10) * (c.cdTable ? interp(c.cdTable, this.now?.mach ?? 0) : 1);   // deployDelay: mortar fire to line stretch
       if (p.state === 'deploying') {
-        const f = clamp((this.t - p.tDeploy) / Math.max(c.deployTime ?? 4, 0.5), 0, 1);
+        const f = clamp((this.t - p.tDeploy - lag) / Math.max(c.deployTime ?? 4, 0.5), 0, 1);
         p.inflation = f * f;
         if (f >= 1) p.state = 'open';
-        cda += (c.dragArea ?? 10) * p.inflation;
-      } else if (p.state === 'open') { p.inflation = 1; cda += c.dragArea ?? 10; }
+        cda += area * p.inflation * (c.openingLoad ?? 1);
+      } else if (p.state === 'open') {
+        p.inflation = 1;
+        // a supersonic canopy over-expands as it fills and springs back: `openingLoad` is the peak force over the steady one (opt-in, part data)
+        cda += area * (c.openingLoad > 1 ? 1 + (c.openingLoad - 1) * Math.exp(-(this.t - p.tDeploy - lag - (c.deployTime ?? 4)) / 0.4) : 1);
+      }
     }
     return cda;
   }
@@ -884,6 +894,7 @@ export class Simulation {
     const gout = guidanceStep(this.guidance, gctx);
     this.guidanceInfo = gout.info ?? null;
     this._bank = gout.bank ?? 0;
+    this._liftScale = gout.liftScale ?? 1;
     fv.shieldForward = this.guidance.mode === 'entry' || this.guidance.mode === 'lifting_entry';
     if (gout.ignite) {
       const grp = this.guidance.params.group;

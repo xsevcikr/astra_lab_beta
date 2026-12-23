@@ -104,6 +104,22 @@ function glennMars(h) {
   return { T, p, rho, a: Math.sqrt(gamma * R * T), gamma, R };
 }
 
+/**
+ * 3.0 A day's atmosphere from a surface pressure and a temperature profile: p follows from hydrostatic balance (piecewise linear T, gravity falling
+ * with height), density from the gas law. cfg {p0 [Pa] at h0 [m], T: [[h, K], ...] ascending, R, gamma, g0, radius}. Used for the Mars landing day.
+ */
+function layeredModel(cfg) {
+  const { p0, T: tab, R, gamma, g0, radius } = cfg, h0 = cfg.h0 ?? tab[0][0];
+  const temp = (h) => { if (h <= tab[0][0]) return tab[0][1]; for (let i = 1; i < tab.length; i++) if (h <= tab[i][0]) return tab[i - 1][1] + (tab[i][1] - tab[i - 1][1]) * (h - tab[i - 1][0]) / (tab[i][0] - tab[i - 1][0]); return tab[tab.length - 1][1]; };
+  const STEP = 250, lnp = [Math.log(p0)], top = cfg.height ?? 200000;
+  const slope = (h) => -(g0 * (radius / (radius + h)) ** 2) / (R * temp(h));
+  for (let h = h0; h < top; h += STEP) lnp.push(lnp[lnp.length - 1] + (STEP / 6) * (slope(h) + 4 * slope(h + STEP / 2) + slope(h + STEP)));
+  return (h) => {
+    const x = (h - h0) / STEP, i = Math.max(0, Math.min(lnp.length - 2, Math.floor(x))), T = temp(h), p = Math.exp(lnp[i] + (lnp[i + 1] - lnp[i]) * (x - i));
+    return { T, p, rho: p / (R * T), a: Math.sqrt(gamma * R * T), gamma, R };
+  };
+}
+
 export class Atmosphere {
   /** @param {object} cfg {model, height, ...params} */
   constructor(cfg) {
@@ -113,6 +129,7 @@ export class Atmosphere {
     this.height = this.cfg.height ?? (this.model === 'none' ? 0 : 200000); // altitude above which density is treated as 0 (also the 'is this a stable orbit' limit)
     this.dragHeight = this.cfg.dragHeight ?? this.height;
     this.profileTop = (this._snd ?? (this.cfg.profile === 'tropical' && this.model === 'us76' ? (TROPICAL_Q ??= profileModel(TROPICAL_T, 101325)) : null))?.top ?? 0;   // 2.9: m, 0 = no day profile                    // 2.7: altitude to which drag is still computed (Earth: 1000 km, so low orbits decay)
+    if (this.model === 'layers') this._layers = layeredModel(this.cfg);
     if (this.model === 'exponential') {
       const c = this.cfg;
       this.rho0 = c.rho0; this.H = c.scaleHeight; this.T0 = c.T0 ?? 250; this.gamma = c.gamma ?? 1.4; this.Rg = c.R ?? 287;
@@ -123,6 +140,7 @@ export class Atmosphere {
     switch (this.model) {
       case 'us76': return this.cfg.profile === 'tropical' ? tropical(alt) : this.cfg.profile === 'sounding' && this._snd ? this._snd(alt) : us76(alt);
       case 'glenn-mars': return glennMars(alt);
+      case 'layers': return this._layers(alt);
       case 'exponential': {
         const rho = this.rho0 * Math.exp(-Math.max(alt, 0) / this.H);
         const T = this.T0;

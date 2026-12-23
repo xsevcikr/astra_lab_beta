@@ -6,6 +6,8 @@
 import { writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import os from 'node:os';
+import { execFile } from 'node:child_process';
 import { dispersionStudy, buildReport, VEHICLE_IDS, ROLES, LEVELS, SIM_DISPERSIONS, fmtRel } from '../src/core/credibility.js';
 import { getValidationVehicle, VALIDATION_VEHICLES } from '../src/core/validation.js';
 import { MISSION_CASES, runMissionCase } from '../src/core/mission-validation.js';
@@ -23,22 +25,33 @@ function keepMetrics(id, m) {
 }
 const slimFlight = (id, f) => ({ ...f, metrics: keepMetrics(id, f.metrics) });
 
-const studies = [];
-for (const id of VEHICLE_IDS) {
-  if (only.length && !only.includes(id)) continue;
-  const t = Date.now();
+// Each rocket and each mission is independent, so they run in parallel, one process per item (3.0).
+async function runStudy(id) {
   const s = await dispersionStudy(id, { n: N, seed: SEED });
-  studies.push({ ...s, nominal: slimFlight(id, s.nominal), runs: s.runs.map((r) => slimFlight(id, r)) });
-  console.log(`${id.padEnd(14)} nominal ${s.nominal.ok ? 'OK  ' : 'FAIL'}  dispersed ${s.runs.filter((r) => r.ok).length}/${s.runs.length} ok  (${((Date.now() - t) / 1000).toFixed(0)} s)`);
+  return { ...s, nominal: slimFlight(id, s.nominal), runs: s.runs.map((r) => slimFlight(id, r)) };
 }
-const missions = [];
-for (const C of MISSION_CASES) {
-  if (only.length && !only.includes(C.id)) continue;
-  const t = Date.now();
+async function runCase(C) {
   const r = await runMissionCase(C.id, { sync: true });
-  missions.push({ C: { id: C.id, name: C.name }, rows: r.rows.map(({ id, label, metric, value, unit, tol, kind, source, url, note, sim, err, status }) => ({ id, label, metric, value, unit, tol, kind, group: 'mission', source, url, note, sim: sim == null ? null : +sim.toPrecision(8), err, status })) });
-  console.log(`${C.id.padEnd(14)} ${r.summary.pass}/${r.summary.total} in band  (${((Date.now() - t) / 1000).toFixed(0)} s)`);
+  return { C: { id: C.id, name: C.name }, rows: r.rows.map(({ id, label, metric, value, unit, tol, kind, source, url, note, sim, err, status }) => ({ id, label, metric, value, unit, tol, kind, group: 'mission', source, url, note, sim: sim == null ? null : +sim.toPrecision(8), err, status })) };
 }
+if (process.env.CREDIBILITY_ITEM) {   // child process: one item, result as JSON on stdout
+  const id = process.env.CREDIBILITY_ITEM, C = MISSION_CASES.find((c) => c.id === id);
+  const out = JSON.stringify(C ? await runCase(C) : await runStudy(id));
+  await new Promise((done) => process.stdout.write(out, done));
+  process.exit(0);
+}
+const items = [...VEHICLE_IDS, ...MISSION_CASES.map((c) => c.id)].filter((id) => !only.length || only.includes(id)), results = {};
+const queue = [...items].sort((a, b) => (b === 'apollo11') - (a === 'apollo11'));   // the longest first
+await Promise.all(Array.from({ length: Math.min(os.availableParallelism(), 8) }, async () => {
+  for (let id; (id = queue.shift());) {
+    const t = Date.now();
+    const r = results[id] = JSON.parse(await new Promise((ok, no) => execFile(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, CREDIBILITY_ITEM: id }, maxBuffer: 1 << 28 }, (e, so) => (e ? no(e) : ok(so)))));
+    const took = `(${((Date.now() - t) / 1000).toFixed(0)} s)`;
+    if (r.runs) console.log(`${id.padEnd(14)} nominal ${r.nominal.ok ? 'OK  ' : 'FAIL'}  dispersed ${r.runs.filter((x) => x.ok).length}/${r.runs.length} ok  ${took}`);
+    else { const g = r.rows.filter((x) => x.kind === 'graded'); console.log(`${id.padEnd(14)} ${g.filter((x) => x.status === 'pass').length}/${g.length} in band  ${took}`); }
+  }
+}));
+const studies = VEHICLE_IDS.filter((id) => results[id]).map((id) => results[id]), missions = MISSION_CASES.filter((c) => results[c.id]).map((c) => results[c.id]);
 
 // evidence for the verification / management factors
 const testDir = path.join(root, 'tests');

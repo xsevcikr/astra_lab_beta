@@ -82,6 +82,7 @@ export function guidanceStep(g, c) {
 function liftingEntry(g, c, up) {
   const p = g.params || {};
   const m = g.memo;
+  if (p.rangeBank != null) return rangeEntry(g, c, up);
   const vAirLen = len(c.vAir);
   const dir = vAirLen > 1 ? scale(c.vAir, -1 / vAirLen) : scale(up, -1);
   const speed = vAirLen;
@@ -102,6 +103,28 @@ function liftingEntry(g, c, up) {
   if (speed < (p.liftOffSpeed ?? 600)) cosB = 1;
   const bank = Math.acos(cosB) * sign;
   return { dir, throttle: null, bank, info: { bank: bank / DEG, dragG: D / gE } };
+}
+
+/**
+ * Mars Science Laboratory-style entry (3.0), the phases of its guidance (Way 2013, Table 5): hold a pre-set bank until the deceleration sensor reads
+ * 0.2 g; range control with the lift banked to one side and then the other (the reversals keep the path straight); below `alignSpeed` heading
+ * alignment, lift nearly straight up; below `sufrSpeed` the balance masses are thrown off, the capsule trims at zero angle of attack and the lift is gone.
+ * SIMPLIFIED: the range-control bank is one fixed angle, where the real computer corrects it every cycle for the distance to the target.
+ */
+function rangeEntry(g, c, up) {
+  const p = g.params, m = g.memo, v = len(c.vAir), D = Math.max(c.dragAccel ?? 0, 0) / 9.80665;
+  if (m.phase == null) { m.phase = 'pre-bank'; m.side = 1; m.rev = 0; m.bank = p.rangeBank; }
+  if (m.phase === 'pre-bank' && D > 0.2) m.phase = 'range control';
+  if (m.phase === 'range control') {
+    const R = p.reversals ?? [];
+    if (m.rev < R.length && v < R[m.rev]) { m.rev++; m.side = -m.side; }
+    if (v < p.alignSpeed) m.phase = 'heading alignment';
+  }
+  if (m.phase === 'heading alignment' && v < p.sufrSpeed) m.phase = 'straighten up';
+  const want = m.phase === 'heading alignment' ? m.side * p.alignBank : m.phase === 'straighten up' ? 0 : m.side * p.rangeBank;
+  const dt = m.t == null ? 0 : Math.max(0, c.t - m.t), lim = (p.bankRate ?? 20) * dt; m.t = c.t;
+  m.bank += clamp(want - m.bank, -lim, lim);
+  return { dir: v > 1 ? scale(c.vAir, -1 / v) : scale(up, -1), throttle: null, bank: m.bank * DEG, liftScale: m.phase === 'straighten up' ? 0 : 1, info: { phase: m.phase, bank: m.bank, dragG: D } };
 }
 
 // ---------------- ascent: vertical rise -> pitch kick -> gravity turn -> (optional) closed-loop insertion ----------------

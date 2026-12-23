@@ -94,7 +94,8 @@ export function measure(sim, vehicle, V) {
   // "reaches orbit": the lowest point of the orbit gets above 95% of the target altitude at some time (the payload then really can be carried that far)
   { const pe = col('peri'); let best = -Infinity; for (let i = 0; i < n; i++) if (Number.isFinite(pe[i]) && t[i] > 60 && pe[i] > best) best = pe[i]; m.peakPeriapsis = best; m.reachedOrbit = best >= 0.95 * (V.flight?.altitude ?? Infinity) ? 1 : 0; }
   m.boosterBurn = evT(sim, 'bsep') != null ? evT(sim, 'bsep') - (evT(sim, 'bign') ?? t0) : null;
-  { let hi = 0, sp = 0; const alt = col('alt'), air = col('surfSpeed'); for (let i = 0; i < n; i++) { if (alt[i] > hi) hi = alt[i]; if (air[i] > sp) sp = air[i]; } m.maxAlt = n ? hi : null; m.maxSpeed = n ? sp : null; }
+  { let hi = 0, sp = 0; const alt = col('alt'), air = col('surfSpeed'); for (let i = 0; i < n; i++) { if (alt[i] >= hi) { hi = alt[i]; if (air[i] > sp) sp = air[i]; } }   // the speed is the ASCENT maximum (3.0: the fall back to Earth is not counted)
+     m.maxAlt = n ? hi : null; m.maxSpeed = n ? sp : null; }
   const rec = sim.result?.summary?.recovery;
   if (rec) {
     const evAt = (name) => { const e = rec.events.find((x) => x.name === name); return e ? e.t - t0 : null; };

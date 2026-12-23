@@ -261,7 +261,7 @@ const EL_ROWS = [
   row('s1CutoffT', 'Stage 1 engine cutoff time', 's1CutoffT', 155, 's', FL, 'trajectory', 'Payload User Guide 7.0, example flight profile: Stage 1 Engine cutoff L+155 s, Stage 1 separation L+155 s at about 78 km', SRC_ELEC_PUG, 'At the 224 kN PEAK thrust the 155 s would need about 11.4 t of propellant, which does not fit in a 13 t rocket. At the official 190 kN lift-off thrust it needs about 9.7 t, close to the derived 9.6 t. The match still rests on the ESTIMATED dry masses.'),
   row('s2IgnitionT', 'Stage 2 ignition time', 's2IgnitionT', 162, 's', FL, 'trajectory', 'Payload User Guide 7.0, example flight profile: Stage 2 Engine ignition L+162 s', SRC_ELEC_PUG, 'Until 2.8 this row said 184 s: that is the FAIRING SEPARATION time in the same figure. The coast between stages is now the published 7 s (stage 1 separation L+155 s to ignition L+162 s).'),
   row('s2IgnitionAlt', 'Stage 2 ignition altitude', 's2IgnitionAlt', 82e3, 'm', FL, 'trajectory', 'Same figure: Stage 2 Engine ignition "Altitude: ~82 km"', SRC_ELEC_PUG, 'Until 2.8 this row said 126 km: that is the fairing-separation altitude (L+184 s).'),
-  row('finalCutoffT', 'Stage 2 engine cutoff time', 'finalCutoffT', 535, 's', FL, 'trajectory', 'Same figure: Stage 2 Engine Cutoff L+535 s (battery jettison L+388 s, kick stage separation L+539 s)', SRC_ELEC_PUG, 'Profile of a kick-stage mission; the model has no kick stage, so its second stage burns to apoapsis and restarts to circularise. 2,000 kg at the published stage-2 thrust and Isp lasts far less than the published 373 s (162 to 535 s): the real second stage does not run at full thrust all the time, or carries more propellant.'),
+  row('finalCutoffT', 'Stage 2 engine cutoff time', 'finalCutoffT', 535, 's', FL, 'trajectory', 'Same figure: Stage 2 Engine Cutoff L+535 s (battery jettison L+388 s, kick stage separation L+539 s)', SRC_ELEC_PUG, 'Profile of a kick-stage mission; the model has no kick stage, so its second stage burns to apoapsis and restarts to circularise. 2,000 kg at the published full thrust lasts 265 s, not the published 373 s (162 to 535 s), so the average thrust is derived from the burn time: this row checks the build.'),
   row('orbitPeri', 'Orbit altitude reached (lowest point)', 'orbitPeri', 500e3, 'm', FL, 'orbit', 'Payload User Guide 7.0: nominal payload 200 kg to a 500 km Sun-synchronous orbit', SRC_ELEC_PUG),
   row('orbitApo', 'Orbit altitude reached (highest point)', 'orbitApo', 500e3, 'm', FL, 'orbit', 'Same source', SRC_ELEC_PUG),
   row('orbitIncl', 'Inclination for a Sun-synchronous orbit (computed, context only)', 'orbitIncl', sunSynchronousInclination(500e3), 'deg', null, 'orbit', 'Computed from the J2 formula for a 500 km orbit; not a published number. The launch azimuth is the simulator\'s own.', 'https://en.wikipedia.org/wiki/Sun-synchronous_orbit'),
@@ -336,20 +336,22 @@ const ARIANE_ROWS = [
 
 // ---- Blue Origin New Shepard -------------------------------------------------------------------------------------
 const SRC_NS = 'https://en.wikipedia.org/wiki/New_Shepard';
-const NS_THROTTLE = globalThis.__NSTHR ?? 0.915;   // FITTED (tuned, not published): with full thrust the vehicle is 59 % too high; at this average throttle the apogee matches the published 106 km
+// FITTED (not published): throttle after the first 16 s and at cutoff, falling in a straight line between them. Two numbers tuned to two published ones, the
+// 106 km apogee and the 3,568 km/h top speed (up to 2.9 one constant throttle was tuned to the apogee alone and the rocket was 31 % too fast).
+const NS_THROTTLE = globalThis.__NSTHR ?? [1.02, 0.595];
 const NS_INPUTS = { thrustSL: 490e3, burn: 141, launchMass: 35000, D: 3.8, height: 19.2, ispSlAssumed: 345, ispVacAssumed: 435, source: SRC_NS };
 export function buildNewShepard() {
   const N = NS_INPUTS;
   const v = newVehicle({ name: 'New Shepard - simplified validation model', type: 'rocket', description: 'Simplified model built from published thrust, burn time and launch mass. Not a real design.', dataSource: 'estimated' });
   const be3 = engine({ name: 'BE-3PM (published sea-level thrust; Isp assumed)', thrustVac: N.thrustSL * (N.ispVacAssumed / N.ispSlAssumed), ispVac: N.ispVacAssumed, ispSl: N.ispSlAssumed, mixtureRatio: 5.5, propellants: ['LOX', 'LH2'], mass: 500, length: 2.5, spoolTime: 2, minThrottle: 0.2, gimbal: 5 });
-  const fAvg = (8 + (N.burn - 8) * NS_THROTTLE) / N.burn;                     // average throttle over the burn
+  const [f1, f2] = NS_THROTTLE, fAvg = (12 + (N.burn - 12) * (f1 + f2) / 2) / N.burn;   // average throttle over the burn
   const mdot = (N.thrustSL * fAvg) / (N.ispSlAssumed * G0), prop = mdot * N.burn;   // propellant that lasts exactly the published burn time at that average thrust
   const dry = N.launchMass - prop;                                          // everything else, capsule included (published launch mass 35,000 kg)
   addStage(v, { order: 1, eng: be3, count: 1, fuelP: 'LH2', oxP: 'LOX', propellant: prop, mixture: 5.5, stageDry: dry - 400, D: N.D });
-  { const c = v.components.find((x) => /BE-3/.test(x.name)); if (c) c.thrustCurveTime = [[0, 1], [8, 1], [16, NS_THROTTLE], [400, NS_THROTTLE]]; }   // the real engine throttles (for Max-Q, and to land): full thrust at liftoff, less afterwards
+  { const c = v.components.find((x) => /BE-3/.test(x.name)); if (c) c.thrustCurveTime = [[0, 1], [8, 1], [16, f1], [N.burn, f2], [400, f2]]; }   // the real engine throttles (for Max-Q, and to land): full thrust at liftoff, less afterwards
   addAvionics(v, 'stage1');
-  addComponent(v, makeNose(N.D, 2.5, 'ogive', { group: 'stage1', mass: 0.5, maxQ: 1e9, tMax: 1e5 }));
   addComponent(v, { kind: 'payload', name: 'Crew capsule (mass inside the dry mass)', mount: 'stack', group: 'payload', length: 0.3, diameter: N.D * 0.9, mass: 400, maxQ: 1e9, maxQAlpha: 1e12, maxAccelG: 1e9, tMax: 1e5, tMin: 0 });
+  addComponent(v, makeNose(N.D, 2.5, 'cone', { group: 'stage1', mass: 0.5, maxQ: 1e9, tMax: 1e5 }));
   v.meta = { role: 'launcher', body: 'earth', targetAltitude: 100000, validation: 'new-shepard' };
   return v;
 }
@@ -430,7 +432,7 @@ export function buildVega() {
   const A = VEGA_INPUTS;
   const v = newVehicle({ name: 'Vega - simplified validation model', type: 'rocket', description: 'Simplified model built from published masses, thrust and Isp. Not a real design.', dataSource: 'estimated' });
   solidStage(v, 1, A.p80, 'P80'); solidStage(v, 2, A.z23, 'Zefiro 23'); solidStage(v, 3, A.z9, 'Zefiro 9');
-  const avum = engine({ name: 'AVUM (published thrust/Isp)', thrustVac: A.avum.thrust, ispVac: A.avum.isp, ispSl: 200, mixtureRatio: 1.9, propellants: ['NTO', 'MMH'], mass: 20, length: 1.2, spoolTime: 1, minThrottle: 1, gimbal: 3 });
+  const avum = engine({ name: 'AVUM (published thrust/Isp)', thrustVac: A.avum.thrust, ispVac: A.avum.isp, ispSl: 200,  ignitions: 5, mixtureRatio: 1.9, propellants: ['NTO', 'MMH'], mass: 20, length: 1.2, spoolTime: 1, minThrottle: 1, gimbal: 3 });
   addStage(v, { order: 4, eng: avum, count: 1, fuelP: 'MMH', oxP: 'NTO', propellant: A.avum.propellant, mixture: 1.9, stageDry: A.avum.gross - A.avum.propellant, D: A.avum.D });
   addAvionics(v, 'stage4');
   addTop(v, { D: 2.6, fairingMass: A.fairing, fairingLength: 7.8, payloadMass: A.payload, payloadName: 'Payload (published capacity to a 700 km polar orbit)', noseLength: 2 });
@@ -441,7 +443,7 @@ const VEGA_ROWS = [
   row('s1Burn', 'First stage (P80) burn time', 's1Burn', 107, 's', FL, 'trajectory', 'Vega infobox: P80FW "Burn time 107 s" (the stage table says 114 s)', SRC_VEGA, 'Thrust and Isp are published, so the burn time is a consequence: this row checks the numbers agree with each other.'),
   row('s2Burn', 'Second stage (Zefiro 23) burn time', 's2Burn', 71.6, 's', FL, 'trajectory', 'Vega infobox: Zefiro 23 "Burn time 71.6 s" (the table says 77 s)', SRC_VEGA),
   row('s3Burn', 'Third stage (Zefiro 9) burn time', 's3Burn', 117, 's', FL, 'trajectory', 'Vega infobox: Zefiro 9 "Burn time 117 s" (the table says 120 s)', SRC_VEGA),
-  row('reachedOrbit', 'Reaches a 700 km polar orbit with the published payload (1 = yes)', 'reachedOrbit', 1, '', 0.01, 'orbit', 'Vega infobox: 1,430 kg to a 700 km polar orbit', SRC_VEGA, 'NOT matched. The AVUM pushes with only 2.45 kN and the real flight uses two burns with a long coast between them. Neither the one-burn flight nor a two-burn fit (apoapsis cutoff and circularisation) put the published payload in orbit in this model.'),
+  row('reachedOrbit', 'Reaches a 700 km polar orbit with the published payload (1 = yes)', 'reachedOrbit', 1, '', 0.01, 'orbit', 'Vega infobox: 1,430 kg to a 700 km polar orbit', SRC_VEGA, 'Reached since 3.0: closed-loop guidance through the third stage and the AVUM, two AVUM burns like the real flight, and the nose drag corrected (up to 2.9 the payload never got to orbit).'),
   row('liftoffMassCtx', 'Liftoff mass (context only)', 'liftoffMass', 137000, 'kg', null, 'build', 'Vega infobox: "Mass 137,000 kg"', SRC_VEGA),
 ];
 
@@ -498,13 +500,13 @@ export const VALIDATION_VEHICLES = [
     pitchProgram: { knots: [0, 13, 30, 50, 70, 90, 110, 135, 165], values: [90, 89.12, 83.08, 74.17, 61.26, 47.58, 36.01, 27.8, 19.54], freeFrom: 1 },
     summary: 'Three-stage kerolox/hydrolox rocket that flew Apollo 11 into a 185 km parking orbit.',
     assumptions: [
-      'Stage masses and engine figures come from encyclopedic pages (nominal, not specific to AS-506); only liftoff mass and orbit-insertion mass are Apollo 11 specific.',
-      'The mass above the S-IVB tanks (spacecraft, adapter, instrument unit, escape tower) is DERIVED: the published orbit-insertion mass (135,669 kg) minus the S-IVB dry mass and the propellant left after its 144.7 s first burn.',
-      'S-II thrust is the stage value from the S-II page (4,400 kN) divided over five engines; the J-2 page quotes a higher figure (1,033 kN each).',
-      'The escape tower is not modelled.',
+      'Every mass, thrust, Isp and shutdown time comes from NASA\'s flight evaluation report of this very rocket (MPR-SAT-FE-69-9); only the F-1 vacuum Isp is a nominal value.',
+      'The S-IC propellant flow is set so that the vehicle has the reported masses at release, centre engine cutoff and outboard cutoff.',
+      'The air is a typical warm Florida day (AFGL tropical), not the measured air of 16 July 1969.',
+      'The escape tower, the interstage ring and the S-II centre engine shutdown happen at their flown times.',
       ...COMMON_ASSUMPTIONS,
     ],
-    simplified: ['Mixture-ratio shift of the S-II is not modelled.', ...COMMON_SIMPLIFIED],
+    simplified: ['The S-II mixture-ratio change is one step at the reported time (the real propellant utilisation valve moved gradually).', 'The guidance knows its own position exactly; the real one drifted by a few hundred metres.', ...COMMON_SIMPLIFIED],
     dataSource: 'estimated',
   },
   {
@@ -512,7 +514,7 @@ export const VALIDATION_VEHICLES = [
     flight: { altitude: 200e3, insertion: 'direct', kickAngle: 3, kickAlt: 150, stageDelays: { stage2: 11 }, maxTime: 1000, site: 'cape', pitch: [[0,90],[10,90],[25,80],[50,62],[80,48],[115,36],[152,28]],
       extraEvents(mission) { mission.events.push(predictive('ign2', 200e3, mission)); } },
     pitchProgram: { knots: [0, 10, 25, 50, 80, 115, 152], values: [90, 90, 80, 62, 48, 36, 28], freeFrom: 2 },
-    pitchLabel: 'Pitch programme FITTED to reach a 200 km orbit (not published data).',
+    pitchLabel: 'Plain round-number pitch table for the first stage (not published, not fitted); closed-loop guidance to orbit from the second stage on.',
     summary: 'Two-stage kerosene rocket, 22.8 t to low Earth orbit when not reused.',
     assumptions: [
       'Vacuum thrust of the Merlin 1D is derived from its published sea-level thrust and the ratio of the published vacuum to sea-level Isp.',
@@ -521,22 +523,23 @@ export const VALIDATION_VEHICLES = [
       'The payload is the published maximum to low Earth orbit; the source gives no altitude, so 200 km circular is assumed.',
       ...COMMON_ASSUMPTIONS,
     ],
-    simplified: ['The validation flight is expendable; first-stage recovery is an opt-in variant (recovery: rtls / asds) with its own rows.', 'The pitch table is fitted for the 22.8 t payload only; the published maximum payload (22,800 kg expendable) is the load it is flown with, so lighter or heavier loads are not validated.', ...COMMON_SIMPLIFIED],
+    simplified: ['The validation flight is expendable; first-stage recovery is an opt-in variant (recovery: rtls / asds) with its own rows.', 'The published maximum payload (22,800 kg expendable) is the load it is flown with; lighter loads are not validated.', ...COMMON_SIMPLIFIED],
     dataSource: 'estimated',
   },
   {
     id: 'electron', name: 'Rocket Lab Electron', short: 'Electron', build: buildElectron, rows: EL_ROWS,
-    flight: { altitude: 500e3, inclination: 97.4, insertion: 'hohmann', kickAngle: 3, kickAlt: 150, stageDelays: { stage2: 7 }, maxTime: 5000, site: { id: 'mahia', name: 'Launch site approximately 39.26 S, 177.86 E (not verified in this session)', lat: -39.26, lon: 177.86 }, pitch: [[0,90],[8,90],[25,80],[50,65],[80,50],[115,38],[155,30]],
+    flight: { altitude: 500e3, inclination: 97.4, insertion: 'hohmann', kickAngle: 3, kickAlt: 150, stageDelays: { stage2: 7 }, maxTime: 5000, site: { id: 'mahia', name: 'Launch site approximately 39.26 S, 177.86 E (not verified in this session)', lat: -39.26, lon: 177.86 }, pitch: [[0,90],[8,90],[25,84],[50,62.7],[80,41.4],[115,28.2],[155,31.5]],
       extraEvents(mission) { mission.events.push(predictive('ign2', 200e3, mission, { apoAlt: 500e3, inclination: 97.4 })); } },
-    pitchProgram: { knots: [0, 8, 25, 50, 80, 115, 155], values: [90, 90, 80, 65, 50, 38, 30], freeFrom: 2 },
-    pitchLabel: 'Pitch programme FITTED to reach a 500 km orbit (not published data).',
+    pitchProgram: { knots: [0, 8, 25, 50, 80, 115, 155], values: [90, 90, 84, 62.7, 41.4, 28.2, 31.5], freeFrom: 2 },
+    pitchLabel: 'First-stage pitch table FITTED to the published altitude at second-stage ignition; closed-loop guidance to orbit from there on.',
     summary: 'Small two-stage launcher: 200 kg to a 500 km Sun-synchronous orbit.',
     assumptions: [
       'Both stage dry masses are ESTIMATES (950 kg and 250 kg) because they were not found. The first-stage propellant (about 9.5 t) is DERIVED so the total equals the published 13,000 kg.',
-      'First-stage thrust is the official LIFT-OFF thrust (190 kN), held constant. The official PEAK thrust (224 kN) is reached later in the real burn; no throttle history is published, so the model does not throttle up. The pitch programme was fitted with the old 224.3 kN and is NOT refitted.',
+      'First-stage thrust is the official LIFT-OFF thrust (190 kN), held constant. The official PEAK thrust (224 kN) is reached later in the real burn; no throttle history is published, so the model does not throttle up.',
       'The 311 s first-stage Isp is quoted without a pressure condition; it is used as the sea-level value and the vacuum value is derived from the published 5,600/5,800 lbf thrust ratio.',
       'The second stage propellant (2,000 kg) is read from the User Guide text.',
       'There is no kick stage: the second stage restarts to circularise.',
+      'The average thrust of the second stage (about 71 % of full) is DERIVED from the published propellant and burn time; the throttle history is not published.',
       'The 97.4 degree Sun-synchronous inclination is computed from the J2 formula, not read from a source.',
       ...COMMON_ASSUMPTIONS,
     ],
@@ -554,7 +557,7 @@ export const VALIDATION_VEHICLES = [
         // a stored pitch table through the thick air, closed-loop steering for the rest of the core burn and the Centaur (as on the real vehicle)
         mission.events.push(predictive('bsep', 185e3, mission, { delay: 20 }));
       } },
-    pitchLabel: 'Pitch table for the first 230 s FITTED so that the published 551 payload reaches orbit (not published data); closed-loop explicit steering from the Centaur on, two Centaur burns (2.9).',
+    pitchLabel: 'Plain round-number pitch table until 20 s after the boosters leave (not published, not fitted); closed-loop guidance for the rest of the core burn and the Centaur.',
     summary: 'Two-stage kerolox/hydrolox rocket with five solid strap-on boosters (551 configuration).',
     assumptions: [
       'Only masses, thrust, Isp and burn times from the Atlas V page are used. That page gives NO trajectory timeline for the 551, so there are no Max-Q or staging-altitude rows.',
@@ -562,7 +565,7 @@ export const VALIDATION_VEHICLES = [
       'Fairing mass (4,000 kg) is an ESTIMATE; the page does not give it. The LEO reference orbit is not stated; 185 km circular is assumed.',
       ...COMMON_ASSUMPTIONS,
     ],
-    simplified: ['Boosters burn at constant average thrust (the real motor has a thrust peak and a long tail-off).', 'The RD-180 throttles to 82% after 115 s (tuned so the core burns for the published 253 s; the real throttle history is not on the page).', 'The Centaur parking orbit (160 x 185 km) and the one-orbit coast are a choice of this model; the page gives no Centaur timeline.', ...COMMON_SIMPLIFIED],
+    simplified: ['Boosters burn at constant average thrust (the real motor has a thrust peak and a long tail-off).', 'The RD-180 throttles to 82% after 115 s (tuned so the core burns for the published 253 s; the real throttle history is not on the page).', 'The Centaur burns once, straight into the 185 km orbit; the page gives no Centaur timeline.', ...COMMON_SIMPLIFIED],
     dataSource: 'estimated',
   },
   {
@@ -574,7 +577,7 @@ export const VALIDATION_VEHICLES = [
         mission.events.push({ id: 'bsep', name: 'Solid boosters burn out and separate', condition: { type: 'propellant', group: 'booster', op: '<=', value: 0.004 }, action: { type: 'SEPARATE', group: 'booster' }, status: 'pending' });
         mission.events.push(predictive('bsep', 200e3, mission, { delay: 5, inclination: 5.24 }));
       } },
-    pitchLabel: 'Generic gravity turn + closed-loop insertion of the simulator (nothing fitted).',
+    pitchLabel: 'Plain round-number pitch table while the boosters burn (not published, not fitted); closed-loop guidance to orbit after that.',
     summary: 'Hydrolox core stage with two large solid boosters and a restartable-class upper stage (single burn).',
     assumptions: [
       'The Ariane 5 page gives most figures for the whole family; the ECA values used here are the ones the page labels ECA (boosters, EPC, ESC-A).',
@@ -596,7 +599,7 @@ export const VALIDATION_VEHICLES = [
         mission.events.push({ id: 'bsep', name: 'Strap-on boosters burn out and separate', condition: { type: 'propellant', group: 'booster', op: '<=', value: 0.004 }, action: { type: 'SEPARATE', group: 'booster' }, status: 'pending' });
         mission.events.push(predictive('bsep', 240e3, mission, { delay: 10, inclination: 51.6 }));
       } },
-    pitchLabel: 'Pitch table for the core burn FITTED so that the published payload reaches orbit (not published data); closed-loop steering from the third stage on.',
+    pitchLabel: 'Plain round-number pitch table while the boosters burn (not published, not fitted); closed-loop guidance to orbit after that.',
     summary: 'Two-and-a-half-stage kerolox rocket: four liquid strap-ons and a core stage lit together, then a third stage (Soyuz-2.1a).',
     assumptions: [
       'Masses, thrust, Isp and burn times come from the Soyuz-2 page (Soyuz-2.1a column). The page gives no launch timeline, so there are no Max-Q or staging-altitude rows.',
@@ -610,9 +613,9 @@ export const VALIDATION_VEHICLES = [
   {
     id: 'vega', name: 'Vega', short: 'Vega', build: buildVega, rows: VEGA_ROWS,
     flight: { altitude: 700e3, inclination: 90, insertion: 'hohmann', kickAngle: 2, kickAlt: 150, insertionAlt: 90000, stageDelays: { stage2: 2, stage3: 2, stage4: 4 }, maxTime: 6000, site: 'kourou',
-      pitch: [[0,90],[10,90],[25,80],[50,65],[80,50],[115,38],[190,25]],
+      pitch: [[0,90],[10,90],[25,79.1],[50,51.7],[80,36.5],[115,28.3],[190,10]],
       extraEvents(mission) { mission.events.push(predictive('ign3', 200e3, mission, { apoAlt: 700e3, inclination: 90 })); } },
-    pitchLabel: 'Pitch table for the three solid stages FITTED so that the published payload reaches orbit (not published data); closed-loop steering from the AVUM on.',
+    pitchLabel: 'Pitch table for the first two stages TUNED to save propellant (not published data); closed-loop guidance from the third stage on, then a second AVUM burn at 700 km.',
     summary: 'Three solid-propellant stages and a small liquid upper stage (AVUM).',
     assumptions: [
       'Masses, thrust, Isp and burn times come from the Vega page. Where the infobox and the stage table differ (burn times, empty masses) the infobox is used and the difference is stated in the row.',
@@ -620,7 +623,7 @@ export const VALIDATION_VEHICLES = [
       'The stage empty masses are the gross mass minus the propellant. The page gives no launch timeline, so there are no Max-Q or staging-altitude rows.',
       ...COMMON_ASSUMPTIONS,
     ],
-    simplified: ['Solid motors at constant average thrust.', 'The real AVUM restarts several times after a long coast; here it burns once.', ...COMMON_SIMPLIFIED],
+    simplified: ['Solid motors at constant average thrust.', 'The AVUM burns twice: into a 200 x 700 km path, then again at the top.', ...COMMON_SIMPLIFIED],
     dataSource: 'estimated',
   },
   {
@@ -632,7 +635,7 @@ export const VALIDATION_VEHICLES = [
         mission.events.push({ id: 'bsep', name: 'Strap-on motors burn out and separate', condition: { type: 'propellant', group: 'booster', op: '<=', value: 0.004 }, action: { type: 'SEPARATE', group: 'booster' }, status: 'pending' });
         mission.events.push(predictive('ign2', 200e3, mission, { inclination: 30 }));
       } },
-    pitchLabel: 'Pitch table for the first stages FITTED so that the published payload reaches orbit (not published data); closed-loop steering from the third stage on.',
+    pitchLabel: 'Plain round-number pitch table for the first stage (not published, not fitted); closed-loop guidance to orbit from the second stage on.',
     summary: 'Four-stage solid / liquid / solid / liquid rocket with six solid strap-on motors (PSLV-XL).',
     assumptions: [
       'Propellant masses, Isp, thrust and burn times come from the PSLV page. The page gives only the first-stage motor case (30.2 t); the other empty masses (Vikas 5.5 t, third stage 1.0 t, PS4 0.92 t, strap-on motor 2.8 t) are ESTIMATES that make the liftoff mass come close to 320 t.',
@@ -645,16 +648,16 @@ export const VALIDATION_VEHICLES = [
   },
   {
     id: 'new-shepard', name: 'Blue Origin New Shepard', short: 'New Shepard', build: buildNewShepard, rows: NS_ROWS,
-    flight: { altitude: 100e3, suborbital: true, kickAngle: 0.3, kickAlt: 150, maxTime: 420, site: 'cape' },
+    flight: { altitude: 100e3, suborbital: true, kickAngle: 0.02, kickAlt: 150, maxTime: 420, site: 'cape' },
     pitchLabel: 'Nearly vertical flight of the simulator (nothing fitted).',
     summary: 'Single-stage hydrogen/oxygen suborbital rocket that flies a capsule just above 100 km.',
     assumptions: [
-      'The New Shepard page publishes thrust (490 kN at liftoff), burn time (141 s), launch mass (35,000 kg) and apogee, but NOT the Isp, the propellant mass or the dry mass. Isp (345 s at sea level, 435 s in vacuum) is ASSUMED, and the average throttle after the first 16 s (91.5 %) is TUNED so the apogee matches the published 106 km (the real engine does throttle; the values are not published); the propellant is derived so it lasts exactly 141 s at full sea-level thrust; everything else of the 35,000 kg is dry mass including the capsule.',
+      'The New Shepard page publishes thrust (490 kN at liftoff), burn time (141 s), launch mass (35,000 kg) and apogee, but NOT the Isp, the propellant mass or the dry mass. Isp (345 s at sea level, 435 s in vacuum) is ASSUMED, and the throttle history (102 % at 16 s falling to 59 % at cutoff) is TUNED so that apogee and top speed match the published 106 km and 3,568 km/h (the real engine does throttle; the values are not published); the propellant is derived so it lasts exactly 141 s at full sea-level thrust; everything else of the 35,000 kg is dry mass including the capsule.',
       'Launch site: the simulator uses its standard site, not the real one in west Texas. A different latitude changes the result only slightly for a vertical flight.',
       'The page gives different burn durations (141 s, about 110 s, about two and a half minutes).',
       ...COMMON_ASSUMPTIONS,
     ],
-    simplified: ['The throttle history is a single tuned average, not the real one; the capsule does not separate and the whole vehicle flies to apogee.', ...COMMON_SIMPLIFIED],
+    simplified: ['The throttle history is a tuned straight line, not the real one; the capsule does not separate and the whole vehicle flies to apogee.', ...COMMON_SIMPLIFIED],
     dataSource: 'estimated',
   },
 ];
