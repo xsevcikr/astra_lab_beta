@@ -58,7 +58,16 @@ function resolveInData(rel) {
   if (full !== DATA_DIR && !full.startsWith(DATA_DIR + path.sep)) throw new Error('Path escapes the data folder');
   return full;
 }
-async function atomicWrite(file, data) {
+// Two saves of the same file at the same moment used to share one temporary file, and the second one failed (ENOENT). They now wait for each other.
+const writing = new Map();
+function atomicWrite(file, data) {
+  const job = (writing.get(file) ?? Promise.resolve()).catch(() => {}).then(() => writeNow(file, data));
+  writing.set(file, job);
+  const done = () => { if (writing.get(file) === job) writing.delete(file); };
+  job.then(done, done);
+  return job;
+}
+async function writeNow(file, data) {
   await fsp.mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   try {

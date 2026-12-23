@@ -1,5 +1,9 @@
 # ASTRA LAB 3.0: real data and flights that work
 
+## 3.0.1 (2026-12-23)
+* **Updates:** the text "Restart ASTRA LAB to install it" made people close and reopen the app, which installs nothing. It now names the button. A downloaded update is offered again at the next check, an automatic check no longer disturbs a download, "Check now" no longer hides "Restart and install", and an installer that does not start is reported.
+* **Settings:** two saves at the same moment no longer fail with "settings not saved".
+
 One release that joins the open 2.9, Credibility and Optimiser branches and then closes the gap between the simulator and real flights. No new
 screens were added. The scorecard (documentation/SCORECARD.md) shows the points before and after, with the evidence.
 

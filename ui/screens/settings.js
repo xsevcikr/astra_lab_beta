@@ -7,7 +7,7 @@ import { startTour } from '../lib/tour.js';
 import { LEVELS, LEVEL_NAMES, LEVEL_HINTS } from '../../src/core/levels.js';
 import { t, LANGS } from '../../src/core/i18n.js';
 
-export const APP_VERSION = '3.0.0';
+export const APP_VERSION = '3.0.1';
 
 /** Updates (2.3): off until an update address is typed; the installed Windows app checks it, asks before downloading and before restarting. */
 function updatesPanel(app) {
@@ -24,7 +24,7 @@ function updatesPanel(app) {
     status.textContent = `${st.message || ''}${st.current ? ` (this is version ${st.current})` : ''}`.trim();
     bDl.hidden = st.state !== 'available'; bInst.hidden = st.state !== 'ready';
     bar.hidden = st.state !== 'downloading'; bar.firstChild.style.width = `${st.progress ?? 0}%`;
-    bCheck.disabled = ['checking', 'downloading'].includes(st.state) || st.state === 'unavailable';
+    bCheck.disabled = ['checking', 'downloading', 'ready', 'installing'].includes(st.state) || st.state === 'unavailable';
   };
   if (U) {
     U.get().then(show).catch(() => {}); U.onEvent?.(show);

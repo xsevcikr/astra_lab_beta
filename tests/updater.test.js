@@ -8,8 +8,8 @@ import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 const require = createRequire(import.meta.url);
 const { createUpdater } = require('../src/main/updater.cjs');
 
-function rig({ packaged = true, behaviour = 'update' } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astra-upd-'));
+function rig({ packaged = true, behaviour = 'update', version = '2.3.0', installWait, dir = null } = {}) {
+  dir ??= fs.mkdtempSync(path.join(os.tmpdir(), 'astra-upd-'));
   const handlers = new Map(), sent = [];
   const au = new EventEmitter(); au.feeds = []; au.installed = 0;
   au.setFeedURL = (f) => au.feeds.push(f);
@@ -21,7 +21,7 @@ function rig({ packaged = true, behaviour = 'update' } = {}) {
   };
   au.downloadUpdate = async () => { au.emit('download-progress', { percent: 40 }); au.emit('update-downloaded', { version: '9.9.9' }); };
   au.quitAndInstall = () => { au.installed++; };
-  const u = createUpdater({ app: { getVersion: () => '2.3.0', isPackaged: packaged }, ipcMain: { handle: (n, f) => handlers.set(n, f) }, getWindow: () => ({ webContents: { send: (c, s) => sent.push(s) } }), dataDir: () => dir, load: () => ({ autoUpdater: au }) });
+  const u = createUpdater({ app: { getVersion: () => version, isPackaged: packaged }, ipcMain: { handle: (n, f) => handlers.set(n, f) }, getWindow: () => ({ webContents: { send: (c, s) => sent.push(s) } }), dataDir: () => dir, installWait, load: () => ({ autoUpdater: au }) });
   u.register();
   const call = (n, v) => handlers.get(n)({}, v);
   return { u, au, call, sent, dir };
@@ -65,4 +65,31 @@ test('no download before an update was found; network errors become one plain li
   assert.equal(c.state, 'error'); assert.ok(!/\n/.test(c.message) && c.message.length < 260);
   const n = rig({ behaviour: 'none' }); await n.call('update:set', { feed: 'https://updates.example.com/a/' });
   assert.equal((await n.call('update:check')).state, 'none');
+});
+
+test('the automatic check does not disturb a download, and checking again keeps the install button', async () => {
+  const r = rig(); let checks = 0; const real = r.au.checkForUpdates; r.au.checkForUpdates = () => { checks++; return real(); };
+  await r.call('update:set', { feed: 'github:rob/astra-lab' }); await r.call('update:check');
+  let finish; r.au.downloadUpdate = () => new Promise((ok) => { finish = () => { r.au.emit('update-downloaded', { version: '9.9.9' }); ok(); }; });
+  const dl = r.call('update:download');
+  assert.equal((await r.u.check()).state, 'downloading'); assert.equal(checks, 1);
+  finish(); assert.equal((await dl).state, 'ready');
+  await r.call('update:set', { feed: 'github:rob/astra-lab' });          // what "Check now" does
+  assert.equal((await r.call('update:check')).state, 'ready'); assert.equal(checks, 1);
+  assert.match(r.u.state().message, /Restart and install/);
+});
+
+test('closing the app instead of pressing the button: the next check offers the install again without another click', async () => {
+  const a = rig(); await a.call('update:set', { feed: 'github:rob/astra-lab' }); await a.call('update:check'); await a.call('update:download');
+  const b = rig({ dir: a.dir });
+  assert.equal(b.au.installed, 0); assert.equal((await b.call('update:check')).state, 'ready');
+  const c = rig({ dir: a.dir, version: '9.9.9', behaviour: 'none' });     // installed by hand meanwhile
+  assert.equal((await c.call('update:check')).state, 'none');
+});
+
+test('an installer that does not start is reported instead of leaving a dead button', async () => {
+  const r = rig({ installWait: 20 }); await r.call('update:set', { feed: 'github:rob/astra-lab' }); await r.call('update:check'); await r.call('update:download');
+  assert.equal((await r.call('update:install')).state, 'installing');
+  await new Promise((ok) => setTimeout(ok, 60));
+  assert.equal(r.u.state().state, 'error'); assert.match(r.u.state().message, /installer did not start/);
 });
