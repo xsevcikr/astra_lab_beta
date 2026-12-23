@@ -159,3 +159,7 @@ Read this before you rely on any number. ASTRA LAB is a simplified engineering l
 * The step is capped at the larger of the fixed-step coast step and the telemetry interval (at most 30 s near a planet; 0.1 s once the air density passes 1e-10 kg/m^3, so a decaying orbit falls back to the fixed-step length). SOI crossings are still detected after the step, as with RK4, not located exactly.
 * Third-body positions and the vehicle mass in the drag term are held constant over each simulator step, as in the RK4 coast; with long dp45 steps (up to 30 s) this is the same approximation as before.
 * With `dp45` the Moon rocket lands at a slightly different site than with RK4 (still soft): the trip is sensitive to small trajectory differences.
+
+## Optimiser (added with the Optimiser screen)
+See `documentation/OPTIMISATION.md`: the launch-path search is local and tunes only the `ascent` guidance law; transfer
+burns are impulsive; staging uses the ideal rocket equation with constant structure ratios and ignores thrust-to-weight.
