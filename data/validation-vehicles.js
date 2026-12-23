@@ -43,6 +43,8 @@ function addStage(v, { order, eng, count, fuelP, oxP, propellant, mixture, stage
 }
 function addTop(v, { D, fairingMass, fairingLength, payloadMass, payloadName, noseLength }) {
   const top = v.stages[v.stages.length - 1].id;
+  // the payload goes in first so that the nose is the top of the stack: on top of the nose (up to 2.9) it made the drag model see a flat plate, 2.6 x too much drag
+  addComponent(v, { kind: 'payload', name: payloadName, mount: 'stack', group: 'payload', length: 0.3, diameter: D * 0.9, mass: payloadMass, maxQ: 1e9, maxQAlpha: 1e12, maxAccelG: 1e9, tMax: 1e5, tMin: 0, dataSource: 'estimated' });
   if (fairingMass) {
     const f = makeFairing(D, fairingLength, { mass: fairingMass, group: 'fairing', maxQ: 1e9, strength: 1e12, tMax: 1e5 });
     addComponent(v, f);
@@ -50,7 +52,6 @@ function addTop(v, { D, fairingMass, fairingLength, payloadMass, payloadName, no
   } else {
     addComponent(v, makeNose(D, noseLength ?? D * 1.2, 'ogive', { group: top, mass: 0.5, maxQ: 1e9, tMax: 1e5 }));
   }
-  addComponent(v, { kind: 'payload', name: payloadName, mount: 'stack', group: 'payload', length: 0.3, diameter: D * 0.9, mass: payloadMass, maxQ: 1e9, maxQAlpha: 1e12, maxAccelG: 1e9, tMax: 1e5, tMin: 0, dataSource: 'estimated' });
 }
 /** Avionics: needed so the vehicle can steer (real vehicles carry one; its mass is inside the published dry mass). */
 function addAvionics(v, group) {
@@ -68,34 +69,47 @@ const SRC_SIVB = 'https://en.wikipedia.org/wiki/S-IVB';
 const SRC_F1 = 'https://en.wikipedia.org/wiki/Rocketdyne_F-1';
 const SRC_J2 = 'https://en.wikipedia.org/wiki/J-2_(rocket_engine)';
 
-const SATURN_INPUTS = { // inputs used to BUILD the vehicle (published)
-  sic: { propellant: 2077e3, dry: 137e3, thrustSL: 34500e3, burn: 150, source: SRC_SIC },
-  sii: { propellant: 443e3, dry: 36.2e3, thrustVac: 4400e3, ispVac: 421, source: SRC_SII },
-  sivb: { propellant: 109.5e3, dry: 13.5e3, thrustVac: 1033.1e3, ispVac: 421, source: SRC_SIVB },
-  f1: { thrustVac: 7770e3, thrustSL: 6770e3, ispVac: 304, ispSl: 263, mass: 8400, source: SRC_F1 },
-  j2: { thrustVac: 1033.1e3, ispVac: 421, mass: 1788, source: SRC_J2 },
-  liftoffMass: 2941221, insertionMass: 135669, sivbFirstBurn: 144.7,
+// 3.0: the vehicle is AS-506 AS FLOWN, from NASA's own flight evaluation report (MPR-SAT-FE-69-9). Before 3.0 the stage masses and engine
+// figures were nominal values from encyclopedic pages. Masses: Tables 20-1, 20-3, 20-5 and 20-9 (actual). S-IC engines: Table 5-1 (reconstructed);
+// S-II thrust: section 6.3; S-IVB: Table 7-1. Times: Table 2-2.
+const KEEP = 0.004;   // the mission separates a stage at 0.4 % propellant left; tank and dry masses are split so that burnout mass is the reported one
+const SATURN_INPUTS = {
+  releaseMass: 2899008,                                   // Table 20-1, holddown arm release
+  sic: { burned: 2069957, atCutoff: 168015,               // Table 20-9 "S-IC mainstage propellant"; Table 20-1 stage mass at OECO (dry + residuals)
+    thrustSL: 6719.2e3, ispSl: 264.74,                    // mean of the five engines, Table 5-1 (standard sea level conditions)
+    ispVac: 304,                                          // F-1 page (vacuum Isp is not in the report)
+    flow: [[0, 1.0157], [170, 1.0366]],                   // flown / standard flow: the reported vehicle masses at release, CECO and OECO give 1.024 up to CECO and 1.034 after it (pump inlet pressure rises with the acceleration)
+    ceco: 135.2 },
+  interstage1: 614 + 610, interstage2: 3982,              // small S-IC/S-II interstage and ullage propellant go with the S-IC; the large ring leaves at 192.3 s
+  sii: { ignition: 479706, atCutoff: 43564 + 3663,        // Table 20-3 (stage mass; the S-II/S-IVB interstage leaves with the stage)
+    thrustVac: 5141516 / 5, isp: 4150.2 / G0,             // section 6.3: total thrust and stage specific impulse 61 s after start
+    cecoAfter: 297.58, afterCeco: 4093107,                // section 6.3: centre engine shut down; thrust left
+    emrAfter: 335, lowEmr: 3082769 },                     // section 6.3: change from high to low mixture ratio; thrust left
+  sivb: { ignition: 118939, propellant: 87149 + 19731, thrustVac: 901223, isp: 4204 / G0 },   // Tables 20-5 and 7-1
+  iu: 1939, spacecraft: 45693, escapeTower: 4042,         // Tables 20-5 and 20-9
 };
 export function buildSaturnV() {
   const S = SATURN_INPUTS;
-  const v = newVehicle({ name: 'Saturn V (Apollo 11) - simplified validation model', type: 'rocket', description: 'Simplified model built from published stage masses, thrust and Isp. Not a real design.', dataSource: 'estimated' });
-  const f1 = engine({ name: 'F-1 (published thrust/Isp)', thrustVac: S.f1.thrustVac, ispVac: S.f1.ispVac, ispSl: S.f1.ispSl, mixtureRatio: 2.27, propellants: ['LOX', 'RP-1'], mass: S.f1.mass, length: 5.6, spoolTime: 3, minThrottle: 0.7, gimbal: 5.5, dataSource: 'estimated' });
-  const j2 = engine({ name: 'J-2 (published thrust/Isp)', thrustVac: S.j2.thrustVac, ispVac: S.j2.ispVac, ispSl: 200, mixtureRatio: 5.0, propellants: ['LOX', 'LH2'], mass: S.j2.mass, length: 3.4, spoolTime: 3, minThrottle: 0.8, gimbal: 7, ignitions: 2, vacuumOptimised: true, dataSource: 'estimated' });
-  // the centre F-1 is its own component so that it can be shut down early (the real S-IC does, to limit the acceleration)
-  const f1o = addStage(v, { order: 1, eng: f1, count: 4, fuelP: 'RP-1', oxP: 'LOX', propellant: S.sic.propellant, mixture: 2.27, stageDry: S.sic.dry - S.f1.mass, D: 10 });
-  addComponent(v, { ...f1, count: 1, group: 'stage1', diameter: 10, name: 'F-1 centre engine (published thrust/Isp)', mass: S.f1.mass });
+  const v = newVehicle({ name: 'Saturn V (Apollo 11, AS-506 as flown) - simplified validation model', type: 'rocket', description: 'Simplified model built from the masses, thrust and Isp in NASA\'s Apollo 11 flight evaluation report. Not a real design.', dataSource: 'real' });
+  const f1 = engine({ name: 'F-1 (flown thrust/Isp)', thrustVac: S.sic.thrustSL * (S.sic.ispVac / S.sic.ispSl), ispVac: S.sic.ispVac, ispSl: S.sic.ispSl, mixtureRatio: 2.26, propellants: ['LOX', 'RP-1'], mass: 8400, length: 5.6, spoolTime: 0.3 /* the hold-down arms release at full thrust */, minThrottle: 0.7, gimbal: 5.5, dataSource: 'real', thrustCurveTime: S.sic.flow });
+  const j2 = engine({ name: 'J-2 (flown thrust/Isp)', thrustVac: S.sivb.thrustVac, ispVac: S.sivb.isp, ispSl: 200, mixtureRatio: 4.93, propellants: ['LOX', 'LH2'], mass: 1788, length: 3.4, spoolTime: 2.5, minThrottle: 0.8, gimbal: 7, ignitions: 2, vacuumOptimised: true, dataSource: 'real' });
+  const tank = (burned) => burned / (1 - KEEP), dryOf = (atCutoff, burned) => atCutoff - KEEP * tank(burned);
+  addStage(v, { order: 1, eng: f1, count: 4, fuelP: 'RP-1', oxP: 'LOX', propellant: tank(S.sic.burned), mixture: 2.26, stageDry: dryOf(S.sic.atCutoff, S.sic.burned) + S.interstage1 - 8400, D: 10 });
+  addComponent(v, { ...f1, count: 1, group: 'stage1', diameter: 10, name: 'F-1 centre engine (flown thrust/Isp)', mass: 8400 });   // its own component so that it can be shut down early, as flown
   addAvionics(v, 'stage1');
-  const j2s2 = { ...j2, name: 'J-2 in the S-II (stage thrust / 5)', thrustVac: S.sii.thrustVac / 5 };
-  addStage(v, { order: 2, eng: j2s2, count: 5, fuelP: 'LH2', oxP: 'LOX', propellant: S.sii.propellant, mixture: 5.0, stageDry: S.sii.dry, D: 10 });
-  addStage(v, { order: 3, eng: j2, count: 1, fuelP: 'LH2', oxP: 'LOX', propellant: S.sivb.propellant, mixture: 5.0, stageDry: S.sivb.dry, D: 6.6 });
+  const burn2 = S.sii.ignition - (S.sii.atCutoff - 3663);
+  const lowStep = S.sii.lowEmr / S.sii.afterCeco;
+  const j2s2 = { ...j2, name: 'J-2 in the S-II (flown thrust/Isp)', thrustVac: S.sii.thrustVac, ispVac: S.sii.isp, mixtureRatio: 5.2, spoolTime: 2.2, ignitions: 1, thrustCurveTime: [[0, 1], [S.sii.cecoAfter - 1, 1], [S.sii.cecoAfter, S.sii.afterCeco / (4 * S.sii.thrustVac)], [S.sii.emrAfter - 2, S.sii.afterCeco / (4 * S.sii.thrustVac)], [S.sii.emrAfter + 2, (S.sii.afterCeco / (4 * S.sii.thrustVac)) * lowStep]] };
+  addStage(v, { order: 2, eng: j2s2, count: 4, fuelP: 'LH2', oxP: 'LOX', propellant: tank(burn2), mixture: 5.2, stageDry: dryOf(S.sii.atCutoff, burn2) - 1788, D: 10 });
+  addComponent(v, { ...j2s2, count: 1, group: 'stage2', diameter: 10, name: 'J-2 centre engine of the S-II (flown thrust/Isp)' });
+  addStage(v, { order: 3, eng: j2, count: 1, fuelP: 'LH2', oxP: 'LOX', propellant: S.sivb.propellant, mixture: S.sivb.propellant ? 87149 / 19731 : 4.4, stageDry: S.sivb.ignition - S.sivb.propellant, D: 6.6 });
   addAvionics(v, 'stage3');
-  // payload = "everything above the S-IVB tanks": derived so that the vehicle mass at orbit insertion equals the published
-  // 135,669 kg: insertion mass = S-IVB dry + propellant left after the 144 s first burn + payload.
-  const mdot3 = S.sivb.thrustVac / (S.sivb.ispVac * G0);
-  const residual = S.sivb.propellant - mdot3 * S.sivbFirstBurn;
-  const payload = S.insertionMass - S.sivb.dry - residual;
-  addTop(v, { D: 6.6, payloadMass: payload, payloadName: 'Everything above the S-IVB tanks (derived mass: CSM, LM, adapters, IU, escape tower ...)', noseLength: 8 });
-  v.meta = { role: 'launcher', body: 'earth', targetAltitude: 185000, validation: 'saturn-v' };
+  addTop(v, { D: 6.6, payloadMass: S.iu + S.spacecraft, payloadName: 'Instrument unit and spacecraft (CSM, LM, adapter)', noseLength: 8 });
+  const ring = { kind: 'payload', mount: 'internal', length: 0.1, diameter: 6, strength: 1e12, maxQ: 1e9, maxQAlpha: 1e12, maxAccelG: 1e9, tMax: 1e5, tMin: 0, dataSource: 'real' };
+  const host = (g, k) => v.components.find((c) => c.group === g && c.kind === k).id;
+  addComponent(v, { ...ring, parent: host('stage2', 'fuel_tank'), group: 'interstage', name: 'S-IC/S-II interstage (large ring)', mass: S.interstage2 });
+  addComponent(v, { ...ring, parent: host('payload', 'payload'), group: 'escapetower', name: 'Launch escape tower', mass: S.escapeTower });
+  v.meta = { role: 'launcher', body: 'earth', targetAltitude: 184800, validation: 'saturn-v' };
   return v;
 }
 
@@ -171,24 +185,25 @@ export const TOLERANCE_NOTE = {
 const IN = TOLERANCE_NOTE.input.tol, FL = TOLERANCE_NOTE.flight.tol;
 const row = (id, label, metric, value, unit, tol, group, source, url, note) => ({ id, label, metric, value, unit, tol, group, source, url, note, kind: tol == null ? 'context' : 'graded' });
 
-const SATURN_ROWS = [
-  row('liftoffMass', 'Liftoff mass', 'liftoffMass', 2899008, 'kg', IN, 'build', 'Flight evaluation report, Table 20-1 Total Vehicle Mass - S-IC Burn Phase: total vehicle 2,899,008 kg (actual) at holddown arm release, range time 0.3 s', SRC_LVFEA, 'Until 2.8 this row used the 2,941,221 kg at S-IC IGNITION (range time -8.9 s, same table); about 42 t of propellant burns on the pad before release. The simulated flight starts at liftoff, so the release mass is the matching number. Stage masses are nominal values from encyclopedic pages and the payload is derived from the published orbit-insertion mass of 135,669 kg, so a small difference here is expected.'),
-  row('liftoffThrust', 'Liftoff thrust (sea level)', 'liftoffThrust', 34500e3, 'N', IN, 'build', 'S-IC stage: "34,500 kN at sea level"', SRC_SIC),
-  row('maxQT', 'Max-Q time', 'maxQT', 81.0, 's', FL, 'trajectory', 'Apollo 11 press kit, launch events table: Maximum Dynamic Pressure 00:01:21.0', SRC_PRESSKIT),
-  row('maxQAlt', 'Max-Q altitude', 'maxQAlt', 43365 * FT, 'm', FL, 'trajectory', 'Same table: 43,365 ft', SRC_PRESSKIT, 'Fixed in 2.4. With the standard atmosphere this altitude was 16% low whatever the pitch table, thrust or drag: Max-Q sits where the air density stops falling faster than the speed rises, and the standard atmosphere put it at 11 km. A warm Florida summer day (AFGL tropical atmosphere, thicker air at 13 km) puts it at 13 km, as flown. FITTED CHOICE: the tropical profile was chosen to match this row; the flown day was within 5% in density of the Patrick Reference Atmosphere PRA-63 (flight evaluation report, appendix A.5), not this profile, so this match is calibration, not prediction.'),
-  row('maxQ', 'Maximum dynamic pressure (flown, context only)', 'maxQ', 3.52e4, 'Pa', null, 'trajectory', 'Flight evaluation report, Table 4-1: Maximum Dynamic Pressure 3.52 N/cm2 (735.2 lbf/ft2) at range time 83.0 s and 13.6 km, actual', SRC_LVFEA, 'Context only: a different document (flown values) from the press-kit rows above (nominal values).'),
-  row('maxQSpeed', 'Speed at Max-Q (space-fixed)', 'maxQSpeed', 2636.7 * FT, 'm/s', FL, 'trajectory', 'Same table: 2,636.7 ft/s. Space-fixed (includes Earth rotation): the table value at first motion is 1,340.67 ft/s = 408.6 m/s, which is the rotation speed at the Cape.', SRC_PRESSKIT),
-  row('s1CutoffT', 'S-IC outboard engine cutoff time', 's1CutoffT', 160.8, 's', FL, 'trajectory', 'Same table: S-IC Outboard Engines Cutoff 00:02:40.8', SRC_PRESSKIT, 'The real stage shuts its centre engine early (at 135.2 s) to limit acceleration. Since 2.3 the model does the same (the centre engine is a separate component).'),
-  row('s1CutoffAlt', 'S-IC cutoff altitude', 's1CutoffAlt', 217655 * FT, 'm', FL, 'trajectory', 'Same table: 217,655 ft', SRC_PRESSKIT),
-  row('s1CutoffSpeed', 'S-IC cutoff speed (space-fixed)', 's1CutoffSpeed', 9030.6 * FT, 'm/s', FL, 'trajectory', 'Same table: 9,030.6 ft/s', SRC_PRESSKIT),
-  row('s2CutoffT', 'S-II cutoff time', 's2CutoffT', 551.4, 's', FL, 'trajectory', 'Same table: S-II Outboard Engines Cutoff 00:09:11.4', SRC_PRESSKIT),
-  row('s2CutoffAlt', 'S-II cutoff altitude', 's2CutoffAlt', 609982 * FT, 'm', FL, 'trajectory', 'Same table: 609,982 ft', SRC_PRESSKIT),
-  row('s2CutoffSpeed', 'S-II cutoff speed (space-fixed)', 's2CutoffSpeed', 22746.8 * FT, 'm/s', FL, 'trajectory', 'Same table: 22,746.8 ft/s', SRC_PRESSKIT),
-  row('s2Burn', 'S-II burn time', 's2Burn', 388.2, 's', FL, 'trajectory', 'Same table: S-II ignition 00:02:43.2 to cutoff 00:09:11.4 (difference computed here)', SRC_PRESSKIT),
-  row('finalCutoffT', 'S-IVB first-burn cutoff time (orbit insertion)', 'finalCutoffT', 700.1, 's', FL, 'trajectory', 'Same table: S-IVB First Cutoff 00:11:40.1', SRC_PRESSKIT),
-  row('finalCutoffSpeed', 'Speed at S-IVB cutoff (space-fixed)', 'finalCutoffSpeed', 25562.4 * FT, 'm/s', FL, 'trajectory', 'Same table: 25,562.4 ft/s', SRC_PRESSKIT),
-  row('orbitPeri', 'Parking orbit perigee altitude', 'orbitPeri', 183.8e3, 'm', FL, 'orbit', 'Flight evaluation report: orbit 183.8 x 186.5 km', SRC_LVFEA),
-  row('orbitApo', 'Parking orbit apogee altitude', 'orbitApo', 186.5e3, 'm', FL, 'orbit', 'Flight evaluation report: orbit 183.8 x 186.5 km', SRC_LVFEA),
+const FER = (t) => `Apollo 11 flight evaluation report (MPR-SAT-FE-69-9), ${t}`;
+const SATURN_ROWS = [   // 3.0: every number is the FLOWN value; before, most rows were the press kit's pre-flight plan
+  row('liftoffMass', 'Liftoff mass', 'liftoffMass', 2899008, 'kg', IN, 'build', FER('Table 20-1: total vehicle at holddown arm release'), SRC_LVFEA),
+  row('liftoffThrust', 'Liftoff thrust (sea level)', 'liftoffThrust', 33596e3, 'N', IN, 'build', FER('Table 5-1: sum of the five reconstructed engine thrusts at standard sea level conditions'), SRC_LVFEA, 'The flown thrust is about 1.5 % above the standard-condition value because of the pump inlet pressure; the model includes that.'),
+  row('maxQT', 'Max-Q time', 'maxQT', 83.0, 's', FL, 'trajectory', FER('Table 4-1'), SRC_LVFEA),
+  row('maxQAlt', 'Max-Q altitude', 'maxQAlt', 13600, 'm', FL, 'trajectory', FER('Table 4-1: 13.6 km'), SRC_LVFEA, 'FITTED CHOICE: a warm Florida day (AFGL tropical atmosphere) is used, not the day\'s own sounding, so this is calibration, not prediction.'),
+  row('maxQ', 'Maximum dynamic pressure', 'maxQ', 3.52e4, 'Pa', FL, 'trajectory', FER('Table 4-1: 3.52 N/cm2'), SRC_LVFEA),
+  row('s1CutoffT', 'S-IC outboard engine cutoff time', 's1CutoffT', 161.63, 's', FL, 'trajectory', FER('Table 2-2'), SRC_LVFEA, 'The flow rate comes from the reported masses, so this follows from the inputs.'),
+  row('s1CutoffAlt', 'S-IC cutoff altitude', 's1CutoffAlt', 66100, 'm', FL, 'trajectory', FER('Table 4-2'), SRC_LVFEA),
+  row('s1CutoffSpeed', 'S-IC cutoff speed (space-fixed)', 's1CutoffSpeed', 2764.1, 'm/s', FL, 'trajectory', FER('Table 4-2'), SRC_LVFEA),
+  row('s2CutoffT', 'S-II cutoff time', 's2CutoffT', 548.22, 's', FL, 'trajectory', FER('Table 2-2'), SRC_LVFEA, 'Follows from the reported masses, thrust and Isp of the S-II.'),
+  row('s2CutoffAlt', 'S-II cutoff altitude', 's2CutoffAlt', 187300 - 5900, 'm', FL, 'trajectory', FER('Table 4-2: 187.3 km above the ellipsoid at about 32 deg N, where the Earth\'s radius is 5.9 km less than the 6,378 km sphere the simulator uses'), SRC_LVFEA, 'The report uses the same 6,378 km sphere for its perigee and apogee, which are 5 to 8 km lower than the altitude it gives at insertion (191.1 km).'),
+  row('s2CutoffSpeed', 'S-II cutoff speed (space-fixed)', 's2CutoffSpeed', 6916.1, 'm/s', FL, 'trajectory', FER('Table 4-2'), SRC_LVFEA),
+  row('s2Burn', 'S-II burn time', 's2Burn', 548.22 - 164.0, 's', FL, 'trajectory', FER('Table 2-2: ignition (solenoid) 164.0 s, cutoff 548.22 s'), SRC_LVFEA),
+  row('finalCutoffT', 'S-IVB first-burn cutoff time (orbit insertion)', 'finalCutoffT', 699.34, 's', FL, 'trajectory', FER('Table 7 and section 7.4: cutoff command at 699.34 s'), SRC_LVFEA),
+  row('finalCutoffSpeed', 'Speed at S-IVB cutoff (space-fixed)', 'finalCutoffSpeed', 7791.2, 'm/s', FL, 'trajectory', FER('Table 4-2'), SRC_LVFEA),
+  row('finalMass', 'Mass at S-IVB cutoff', 'finalCutoffMass', 135182, 'kg', FL, 'trajectory', FER('Table 20-5: total vehicle at engine cutoff'), SRC_LVFEA, 'The best single number for the whole ascent: it is the propellant the rocket needed to reach orbit.'),
+  row('orbitPeri', 'Parking orbit perigee altitude', 'orbitPeri', 183.2e3, 'm', FL, 'orbit', FER('Table 4-5 (6,378 km sphere)'), SRC_LVFEA),
+  row('orbitApo', 'Parking orbit apogee altitude', 'orbitApo', 186.0e3, 'm', FL, 'orbit', FER('Table 4-5 (6,378 km sphere)'), SRC_LVFEA),
 ];
 const F9_ROWS = [
   row('liftoffMassNoPayload', 'Liftoff mass (model without payload)', 'liftoffMassNoPayload', 549000, 'kg', IN, 'build', 'Falcon 9 Full Thrust: "Takeoff mass 549 t"', SRC_F9, 'The source does not say whether a payload is included. The model is compared without its payload.'),
@@ -343,6 +358,11 @@ const NS_ROWS = [
   row('maxSpeed', 'Maximum ascent speed', 'maxSpeed', 3568 / 3.6, 'm/s', FL, 'trajectory', 'New Shepard flight table, NS-11: "3,568 km/h"', SRC_NS, 'Compared with the simulator\'s Earth-fixed speed.'),
 ];
 
+/** Predictive closed-loop guidance (physics/predictive-guidance.js) from the ignition event `after` to a cutoff at `alt`. */
+function predictive(after, alt, mission, params = {}) {
+  return { id: 'closedloop', name: 'Closed-loop guidance to orbit', condition: { type: 'event', id: after, delay: params.delay ?? 0 }, action: { type: 'SET_GUIDANCE', mode: 'insertion', params: { targetAlt: alt, azimuth: mission.meta.azimuth, predictive: true, pitchRate: 3, ...params } }, status: 'pending' };
+}
+
 const COMMON_ASSUMPTIONS = [
   'Structure strength, heat limits and component temperature limits are switched off (set very high): the real values are not published, and this page only tests performance.',
   'Tank length and diameter follow the propellant density and the published stage diameter. Stage dry mass is spread over the two tanks.',
@@ -459,17 +479,20 @@ const PSLV_ROWS = [
 export const VALIDATION_VEHICLES = [
   {
     id: 'saturn-v', name: 'Saturn V (Apollo 11)', short: 'Saturn V', build: buildSaturnV, rows: SATURN_ROWS,
-    flight: { altitude: 185e3, insertion: 'direct', kickAngle: 2, kickAlt: 150, insertionAlt: 90000, stageDelays: { stage2: 2.4, stage3: 4.0 }, maxTime: 1000, site: 'cape',
+    flight: { altitude: 184.6e3, insertion: 'direct', kickAngle: 2, kickAlt: 150, insertionAlt: 90000, stageDelays: { stage2: 2.4, stage3: 4.0 }, maxTime: 1000, site: 'cape', azimuth: 72.058, periapsisFraction: 0.995,
       atmosphereProfile: 'tropical',   // FITTED (2.4): a warm Florida summer day (AFGL tropical) chosen to match the Max-Q altitude, not the day's measured air; moves Max-Q from 11 km to 13 km
-      pitch: [[0,90],[12,90],[20,81.56],[30,80.46],[45,73.2],[60,72.69],[80,57.07],[100,44],[120,31.53],[140,36.88],[165,41.86]],
-      extraEvents(mission, vehicle) {   // the real S-IC shuts its centre engine at about 135 s (press kit: "Center Engine Cutoff 00:02:15.2")
-        const centre = vehicle.components.find((c) => /centre engine/.test(c.name));
-        if (centre) mission.events.push({ id: 'cec', name: 'S-IC centre engine cutoff', condition: { type: 'time', value: 135.2 }, action: { type: 'SHUTDOWN', engine: centre.id }, status: 'pending' });
-        // like the real vehicle: a stored pitch table in the S-IC, closed-loop steering from the S-II on
-        mission.events.push({ id: 'closedloop', name: 'Closed-loop steering to orbit', condition: { type: 'event', id: 'ign2' }, action: { type: 'SET_GUIDANCE', mode: 'insertion', params: { targetAlt: 185e3, azimuth: mission.meta.azimuth, holdUntilAccel: 0.3, pitchRate: 3 } }, status: 'pending' });
+      pitch: [[0,90],[13,89.12],[30,83.08],[50,74.17],[70,61.26],[90,47.58],[110,36.01],[135,27.8],[165,19.54]],
+      extraEvents(mission, vehicle) {
+        const centre = (re) => vehicle.components.find((c) => re.test(c.name))?.id;
+        mission.events.push({ id: 'cec', name: 'S-IC centre engine cutoff', condition: { type: 'time', value: SATURN_INPUTS.sic.ceco }, action: { type: 'SHUTDOWN', engine: centre(/F-1 centre/) }, status: 'pending' });
+        mission.events.push({ id: 'ring', name: 'S-IC/S-II interstage ring leaves', condition: { type: 'event', id: 'ign2', delay: 28.3 }, action: { type: 'SEPARATE', group: 'interstage' }, status: 'pending' });
+        mission.events.push({ id: 'let', name: 'Launch escape tower leaves', condition: { type: 'event', id: 'ign2', delay: 33.9 }, action: { type: 'SEPARATE', group: 'escapetower' }, status: 'pending' });
+        mission.events.push({ id: 'cec2', name: 'S-II centre engine cutoff', condition: { type: 'event', id: 'ign2', delay: SATURN_INPUTS.sii.cecoAfter - 1 }, action: { type: 'SHUTDOWN', engine: centre(/J-2 centre/) }, status: 'pending' });
+        // like the real vehicle: a stored pitch table in the S-IC, closed-loop guidance (there: the Iterative Guidance Mode) from the S-II on
+        mission.events.push(predictive('ign2', 184.6e3, mission, { pitchRate: 1 }));
       } },
-    pitchLabel: 'Pitch table for the S-IC phase (0-165 s) FITTED to the published Max-Q and S-IC cutoff numbers (not published data); closed-loop steering to orbit from the S-II on.',
-    pitchProgram: { knots: [0, 12, 20, 30, 45, 60, 80, 100, 120, 140, 165], values: [90, 90, 81.56, 80.46, 73.2, 72.69, 57.07, 44, 31.53, 36.88, 41.86], freeFrom: 2 },
+    pitchLabel: 'Pitch table for the S-IC phase (0-165 s) FITTED to the flown altitude, speed and path angle at the two S-IC cutoffs (so those rows are calibration); closed-loop steering to orbit from the S-II on, nothing fitted there.',
+    pitchProgram: { knots: [0, 13, 30, 50, 70, 90, 110, 135, 165], values: [90, 89.12, 83.08, 74.17, 61.26, 47.58, 36.01, 27.8, 19.54], freeFrom: 1 },
     summary: 'Three-stage kerolox/hydrolox rocket that flew Apollo 11 into a 185 km parking orbit.',
     assumptions: [
       'Stage masses and engine figures come from encyclopedic pages (nominal, not specific to AS-506); only liftoff mass and orbit-insertion mass are Apollo 11 specific.',

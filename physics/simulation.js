@@ -290,8 +290,9 @@ export class Simulation {
       if (c.kind === 'fin') { const cn = (c.cnAlpha ?? 2.5) * (c.count ?? 1); cnFins += cn; xFins += cn * (lay.placements.get(c.id)?.xc ?? 0); }
       if (c.kind === 'heat_shield') { hasShield = true; if (c.liftToDrag > 0) { liftToDrag = Math.max(liftToDrag, c.liftToDrag); capsuleShield = true; } }
     }
-    const topId = lay.stackIds[lay.stackIds.length - 1];
-    const top = topId ? fv.byId.get(topId) : null;
+    // The shape that meets the air is the last part that is stacked. Loose internal parts (a battery with no container) are listed after it in the
+    // layout; up to 2.9 such a battery hid the nose, and the rocket flew with the drag of a flat plate (2.6 x too much).
+    const top = [...lay.stackIds].reverse().map((id) => fv.byId.get(id)).find((c) => c.mount === 'stack' || c.exposed === 'stack') ?? null;
     if (top) noseKey = top.kind === 'nose_cone' ? (top.shape ?? 'ogive') : top.kind === 'fairing' ? 'cone' : top.kind === 'payload' ? 'flat' : 'flat';
     // Body normal force acts at mid-length. 2.7 audit note: slender-body (Barrowman) theory would put the LINEAR part on the nose, but that is for small
     // finless model rockets; real tall launchers (steps, flares, skirts, body lift) have their centre of pressure near mid-length (Saturn V: about 0.48 L from
@@ -696,6 +697,76 @@ export class Simulation {
     const feeds = fv.feedTanks(e);
     return (c.propellants ?? []).every((p) => (feeds[p] ?? []).reduce((s, t) => s + (fv.propMass[t.id] ?? 0), 0) > 1e-3);
   }
+  /**
+   * The rest of the powered ascent as the flight computer sees it (predictive guidance): one or more constant-thrust phases per stage, from the
+   * present thrust, propellant and the mission's own staging events. Separation masses, planned engine cutoffs, thrust curves and jettisons at a height or time are included.
+   */
+  _ascentPlan() {
+    const fv = this.fv, pend = this.executor.pendingEvents(), byId = this.executor.byId, t = this.t;
+    const when = (c) => { if (!c) return null; if (c.type === 'time') return c.value; if (c.type === 'event') { const e = byId.get(c.id); if (e?.status === 'done') return e.tDone + (c.delay ?? 0); } return null; };
+    const groupMass = (g) => fv.presentComponents().reduce((s, c) => s + ((c.group ?? '') === g ? (c.mass ?? 0) * (c.count ?? 1) : 0), 0);
+    const phasesOf = (group, tIgn, coast) => {   // tIgn: absolute ignition time (now or earlier for the running stage)
+      const engs = fv.activeEngines().filter((e) => e.group === group && !e.failed && e.state !== 'spent' && (e.state === 'on' || e.ignitionsLeft > 0) && !(e.state !== 'on' && tIgn <= t));
+      if (!engs.length) return [];
+      const start = Math.max(t, tIgn);
+      const cuts = new Map();
+      for (const ev of pend) if (ev.action?.type === 'SHUTDOWN' && ev.action.engine) {
+        let tc = when(ev.condition);
+        if (tc == null && ev.condition?.type === 'event') { const ref = byId.get(ev.condition.id); if (ref?.action?.type === 'IGNITE' && ref.action.group === group) tc = tIgn + (ev.condition.delay ?? 0); }
+        if (tc != null) cuts.set(ev.action.engine, tc);
+      }
+      // propellant this stage can really burn: limited by whichever tank runs out first at the engines' mixture ratio
+      let prop = 0;
+      const lead = engs[0], c0 = lead.comp;
+      if (c0.solid) prop = fv.propMass[c0.id] ?? 0;
+      else {
+        const feeds = fv.feedTanks(lead), mr = c0.mixtureRatio ?? 2.3, have = (c0.propellants ?? []).map((p) => (feeds[p] ?? []).reduce((s, x) => s + (fv.propMass[x.id] ?? 0), 0));
+        if (have.length === 2) { const ox = fv.presentComponents().some((x) => x.kind === 'oxidizer_tank' && x.group === group && x.propellant === c0.propellants[1]) ? 1 : 0; prop = Math.min(have[ox] / (mr / (1 + mr)), have[1 - ox] * (1 + mr)); } else prop = have.reduce((a, b) => a + b, 0);
+      }
+      prop -= 0.004 * fv.propellantInGroup(group).capacity;   // the mission separates a stage at 0.4 % left
+      const knots = new Set([start]);
+      for (const tc of cuts.values()) if (tc > start) knots.add(tc);
+      for (const e of engs) for (const [x] of e.comp.thrustCurveTime ?? []) { const tk = (e.ignitionTime != null && e.state === 'on' ? e.ignitionTime : tIgn) + x; if (tk > start) knots.add(tk); }
+      const ks = [...knots].sort((a, b) => a - b), out = [];
+      for (let i = 0; i < ks.length && prop > 1e-6; i++) {
+        const a = ks[i], b = ks[i + 1] ?? Infinity, mid = b === Infinity ? a + 1 : (a + b) / 2;
+        let F = 0, md = 0;
+        for (const e of engs) {
+          if ((cuts.get(e.id) ?? cuts.get(e.comp.id) ?? Infinity) <= a) continue;
+          const f = e.comp.thrustVac * (e.comp.count ?? 1) * (e.derate ?? 1) * (e.state === 'on' && !e.comp.solid ? Math.max(e.cmd, 0.01) : 1) * thrustFactor(e.comp, e.burned, mid - (e.ignitionTime != null && e.state === 'on' ? e.ignitionTime : tIgn));
+          F += f; md += f / (e.comp.ispVac * G0);
+        }
+        if (!(md > 0)) break;
+        const T = Math.min(b - a, prop / md);
+        out.push({ coast: i === 0 ? coast : 0, F, mdot: md, T, drop: 0, group }); prop -= md * T;
+      }
+      return out;
+    };
+    const phases = [], jettisons = [];
+    // the running stage, then every stage the mission still has to light
+    const on = fv.activeEngines().filter((e) => e.state === 'on' && !e.failed);
+    let tEnd = t;
+    const add = (list, group) => { for (const ph of list) { phases.push(ph); tEnd += ph.coast + ph.T; } if (list.length) list[list.length - 1].drop = 0; return group; };
+    let cur = null;
+    if (on.length) cur = add(phasesOf(on[0].group, t, 0), on[0].group);
+    for (const ev of pend) {
+      if (ev.action?.type !== 'IGNITE' || !ev.action.group || ev.action.group === cur) continue;
+      const c = ev.condition; if (c?.type !== 'event') continue;
+      const ref = byId.get(c.id);
+      let tIgn = when(c);
+      if (tIgn == null) { if (ref?.action?.type !== 'SEPARATE') continue; tIgn = tEnd + (c.delay ?? 0); if (phases.length) phases[phases.length - 1].drop = groupMass(ref.action.group) + 0.004 * fv.propellantInGroup(ref.action.group).capacity; }
+      const spool = 0.5 * Math.max(0, ...fv.activeEngines().filter((e) => e.group === ev.action.group).map((e) => e.comp.spoolTime ?? 0.5));
+      cur = add(phasesOf(ev.action.group, tIgn, Math.max(0, tIgn - tEnd) + spool), ev.action.group);
+    }
+    for (const ev of pend) {
+      if (ev.action?.type !== 'SEPARATE' || !ev.action.group || phases.some((ph) => ph.group === ev.action.group)) continue;
+      const cs = ev.condition?.type === 'all' ? ev.condition.conditions : [ev.condition], alt = cs.find((c) => c?.type === 'altitude');
+      if (alt) jettisons.push({ mass: groupMass(ev.action.group), r: this.primary.radius + alt.value });
+      else { const tj = when(ev.condition); if (tj != null) jettisons.push({ mass: groupMass(ev.action.group), r: 0 }); }
+    }
+    jettisons.sort((a, b) => a.r - b.r);
+    return { phases, jettisons };
+  }
   pendingBurns() { return this.executor.pendingEvents().some((e) => ['IGNITE', 'BURN', 'COURSE_CORRECTION'].includes(e.action?.type)); }
 
   // ---------------------------------------------------------------------------------------------------------
@@ -808,6 +879,7 @@ export class Simulation {
       latLon: (rr, tt) => latLonFromInertial(P.id, rr, this.env.epoch + tt), terrainAt: (lat, lon) => this._terrainAlt(lat, lon),
       target: (this.companion && this.companion.track.body.id === P.id) ? this.companion.track.stateAt(this.t) : null,
       dragAccel: (info.drag ?? 0) / fv.mass, liftToDrag: this.geom?.liftToDrag ?? 0, minThrottle: Math.max(...gEngines.map((e) => e.comp.minThrottle ?? 0), 0), thrustAccel: (info.thrust ?? 0) > 0 ? info.thrust / fv.mass : thrustMax / fv.mass, exhaustVelocity: (this.lastIspVac ?? 0) * G0,
+      ascentPlan: () => this._ascentPlan(),
     };
     const gout = guidanceStep(this.guidance, gctx);
     this.guidanceInfo = gout.info ?? null;

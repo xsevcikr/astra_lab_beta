@@ -25,7 +25,7 @@ export function buildFlight(id, opts = {}) {
   const F = V.flight;
   const mission = launchMission(vehicle, {
     altitude: F.altitude, inclination: F.inclination, insertion: F.insertion, kickAngle: F.kickAngle, insertionAlt: F.insertionAlt,
-    site: F.site, deploy: false, maxTime: opts.maxTime ?? F.maxTime, guidance: { kickAlt: F.kickAlt, ...(opts.guidance ?? {}) },
+    site: F.site, deploy: false, ...(F.azimuth != null ? { azimuth: F.azimuth } : {}), ...(F.periapsisFraction != null ? { periapsisFraction: F.periapsisFraction } : {}), maxTime: opts.maxTime ?? F.maxTime, guidance: { kickAlt: F.kickAlt, ...(opts.guidance ?? {}) },
     name: `${V.name} validation flight`,
   });
   // published stage-to-stage gaps
@@ -87,7 +87,7 @@ export function measure(sim, vehicle, V) {
     m[`${nm}IgnitionAlt`] = at(ignT[k], 'alt');
     m[`${nm}Burn`] = cutT[k] != null && ignT[k] != null ? cutT[k] - ignT[k] : null;
   }
-  m.finalCutoffT = m[`${names[N - 1]}CutoffT`]; m.finalCutoffSpeed = m[`${names[N - 1]}CutoffSpeed`]; m.finalCutoffAlt = m[`${names[N - 1]}CutoffAlt`];
+  m.finalCutoffT = m[`${names[N - 1]}CutoffT`]; m.finalCutoffSpeed = m[`${names[N - 1]}CutoffSpeed`]; m.finalCutoffAlt = m[`${names[N - 1]}CutoffAlt`]; m.finalCutoffMass = at(cutT[N - 1], 'mass');
   const o = sim.result?.summary?.finalOrbit;
   m.orbitPeri = o?.peri ?? null; m.orbitApo = o?.apo ?? null; m.orbitIncl = o?.incl ?? null;
   m.endTime = sim.result?.endTime ?? null;

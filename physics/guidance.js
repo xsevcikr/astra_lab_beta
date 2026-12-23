@@ -5,6 +5,7 @@
 import { add, sub, scale, dot, cross, len, norm, madd, clamp, projectOnPlane } from './vec.js';
 import { localFrame } from './bodies.js';
 import { DEG } from './constants.js';
+import { predictiveSteering } from './predictive-guidance.js';
 
 /** Launch azimuth (rad from north, clockwise) for a target inclination, corrected for planetary rotation. */
 export function launchAzimuth(latRad, incRad, vOrbit, vRot) {
@@ -193,6 +194,16 @@ function insertion(g, c, fr) {
   }
   const sinPhi = clamp(aRadial / aT, p.minSinPitch ?? -0.12, 0.98);
   let phi = Math.asin(sinPhi);
+  if (p.predictive) {   // 3.0: plan the rest of the ascent through every later stage (physics/predictive-guidance.js)
+    const s = predictiveSteering(g, { t: c.t, mu: c.mu, radius: c.radius, r, vr, vt, mass: c.mass, ascentPlan: c.ascentPlan });
+    if (s) {
+      const dt = g.lastT === undefined ? 0 : Math.max(0, c.t - g.lastT); g.lastT = c.t;
+      if (g.lastPhi === undefined) g.lastPhi = Math.atan2(vr, Math.max(vt, 1));
+      const lim = (p.pitchRate ?? 3) * DEG * dt; g.lastPhi += clamp(s.pitch - g.lastPhi, -lim, lim);
+      phi = g.lastPhi;
+      return { dir: norm(add(scale(up, Math.sin(phi)), scale(hdir, Math.cos(phi)))), throttle: null, info: { phase: 'predictive', pitch: phi / DEG, tgo: s.tgo, short: s.short, miss: s.miss } };
+    }
+  }
   if (p.holdUntilAccel != null) {
     // opt-in (Apollo S-IVB restarts): while the engine is still spooling up the thrust estimate is meaningless, so hold the last pitch
     // (first time: the flight-path angle); afterwards the commanded pitch may change at most `pitchRate` deg/s, so a mode switch never asks for a sudden attitude step
