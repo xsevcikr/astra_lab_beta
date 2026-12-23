@@ -152,7 +152,7 @@ const EL_INPUTS = {
   liftoff: 13000, payload: 200, fairing: 44, s2prop: 2000, D: 1.2,
   // 2.9: lift-off thrust 190 kN (43,000 lbf), official Electron page. The 224.3 kN used before (Wikipedia "SL: 224.3 kN") is the official PEAK thrust, 224 kN (50,600 lbf).
   thrustSL: 190e3, thrustPeak: 224e3, ispS1: 311, thrustRatio: 5800 / 5600, // vacuum/sea-level thrust ratio of the Rutherford (5,800 lbf / 5,600 lbf)
-  s2: { thrustVac: 5800 * LBF, ispVac: 343 }, rutherfordMass: 35,
+  s2: { thrustVac: 5800 * LBF, ispVac: 343, burn: 535 - 162 }, rutherfordMass: 35,
   // NOT published (estimates): dry masses of both stages
   s1dryEst: 950, s2dryEst: 250,
 };
@@ -163,6 +163,9 @@ export function buildElectron() {
   const thrustVacEach = (E.thrustSL / 9) * (ispVac1 / E.ispS1);
   const ruth = engine({ name: 'Rutherford (published SL thrust/Isp)', thrustVac: thrustVacEach, ispVac: ispVac1, ispSl: E.ispS1, mixtureRatio: 2.6, propellants: ['LOX', 'RP-1'], mass: E.rutherfordMass, length: 0.8, spoolTime: 0.5, minThrottle: 0.5, gimbal: 5, ignitions: 1, dataSource: 'estimated' });
   const ruthVac = engine({ name: 'Rutherford Vacuum (published thrust/Isp)', thrustVac: E.s2.thrustVac, ispVac: E.s2.ispVac, ispSl: 200, mixtureRatio: 2.6, propellants: ['LOX', 'RP-1'], mass: E.rutherfordMass, length: 1.0, spoolTime: 0.5, minThrottle: 0.5, gimbal: 5, ignitions: 2, vacuumOptimised: true, dataSource: 'estimated' });
+  // The published 2,000 kg last only 265 s at the published full thrust, but the published burn is 373 s: the engine must throttle. The average is DERIVED from the two.
+  const s2avg = (E.s2prop * E.s2.ispVac * G0) / E.s2.burn / E.s2.thrustVac;
+  ruthVac.thrustCurveTime = [[0, s2avg], [1000, s2avg]];
   const s1prop = E.liftoff - E.payload - E.fairing - E.s2prop - E.s2dryEst - E.s1dryEst;  // derived so that the total equals the published liftoff mass
   addStage(v, { order: 1, eng: ruth, count: 9, fuelP: 'RP-1', oxP: 'LOX', propellant: s1prop, mixture: 2.6, stageDry: E.s1dryEst, D: E.D });
   addAvionics(v, 'stage1');
@@ -273,9 +276,9 @@ const ATLAS_INPUTS = {
   payloadLEO: 18814, fairingEst: 4000,
 };
 /** A published solid strap-on motor group: propellant and gross mass are published, thrust is the average, Isp is DERIVED from impulse = average thrust x burn time. */
-function addStrapOns(v, { name, count, propellant, gross, thrust, burn, D, length, group = 'booster' }) {
+function addStrapOns(v, { name, count, propellant, gross, thrust, burn, D, length, group = 'booster', gimbal = 0 }) {
   const isp = (thrust * burn) / (propellant * G0);
-  addComponent(v, engine({ name, kind: 'engine', solid: true, propellants: ['SOLID'], mount: 'radial', strapOn: true, group, count, thrustVac: thrust, ispVac: isp, ispSl: isp * 0.93, propellantMass: propellant, mass: gross - propellant, length, diameter: D, minThrottle: 1, gimbal: 0, spoolTime: 0.1, maxQ: 1e9 }));
+  addComponent(v, engine({ name, kind: 'engine', solid: true, propellants: ['SOLID'], mount: 'radial', strapOn: true, group, count, thrustVac: thrust, ispVac: isp, ispSl: isp * 0.93, propellantMass: propellant, mass: gross - propellant, length, diameter: D, minThrottle: 1, gimbal, spoolTime: 0.1, maxQ: 1e9 }));
   return isp;
 }
 export function buildAtlasV551() {
@@ -317,7 +320,7 @@ export function buildAriane5ECA() {
   const thrustAvg = (prop * A.eap.ispAssumed * G0) / A.eap.burn;   // average thrust for the assumed Isp and the published burn time
   addStage(v, { order: 1, eng: vulcain, count: 1, fuelP: 'LH2', oxP: 'LOX', propellant: A.epc.gross - A.epc.dry, mixture: 5.3, stageDry: A.epc.dry, D: A.epc.D });
   addAvionics(v, 'stage1');
-  addStrapOns(v, { name: 'EAP solid booster x2 (published masses/burn; Isp assumed 275 s)', count: A.eap.count, propellant: prop, gross: A.eap.gross, thrust: thrustAvg, burn: A.eap.burn, D: 3.06, length: 31.6 });
+  addStrapOns(v, { name: 'EAP solid booster x2 (published masses/burn; Isp assumed 275 s)', count: A.eap.count, propellant: prop, gross: A.eap.gross, thrust: thrustAvg, burn: A.eap.burn, D: 3.06, length: 31.6, gimbal: 6 /* the real nozzles swivel; they do most of the steering */ });
   addStage(v, { order: 2, eng: hm7, count: 1, fuelP: 'LH2', oxP: 'LOX', propellant: A.esc.gross - A.esc.dry, mixture: 5.0, stageDry: A.esc.dry, D: A.esc.D });
   addAvionics(v, 'stage2');
   addTop(v, { D: 5.4, fairingMass: A.fairingEst, fairingLength: 14, payloadMass: A.payload, payloadName: 'Payload (published ECA capacity to GTO)', noseLength: 4 });
@@ -489,7 +492,7 @@ export const VALIDATION_VEHICLES = [
         mission.events.push({ id: 'let', name: 'Launch escape tower leaves', condition: { type: 'event', id: 'ign2', delay: 33.9 }, action: { type: 'SEPARATE', group: 'escapetower' }, status: 'pending' });
         mission.events.push({ id: 'cec2', name: 'S-II centre engine cutoff', condition: { type: 'event', id: 'ign2', delay: SATURN_INPUTS.sii.cecoAfter - 1 }, action: { type: 'SHUTDOWN', engine: centre(/J-2 centre/) }, status: 'pending' });
         // like the real vehicle: a stored pitch table in the S-IC, closed-loop guidance (there: the Iterative Guidance Mode) from the S-II on
-        mission.events.push(predictive('ign2', 184.6e3, mission, { pitchRate: 1 }));
+        mission.events.push(predictive('ign2', 184.6e3, mission, { pitchRate: 1, inclination: 32.521 /* flown, Table 4-5 */ }));
       } },
     pitchLabel: 'Pitch table for the S-IC phase (0-165 s) FITTED to the flown altitude, speed and path angle at the two S-IC cutoffs (so those rows are calibration); closed-loop steering to orbit from the S-II on, nothing fitted there.',
     pitchProgram: { knots: [0, 13, 30, 50, 70, 90, 110, 135, 165], values: [90, 89.12, 83.08, 74.17, 61.26, 47.58, 36.01, 27.8, 19.54], freeFrom: 1 },
@@ -506,8 +509,9 @@ export const VALIDATION_VEHICLES = [
   },
   {
     id: 'falcon-9', name: 'Falcon 9 Full Thrust (v1.2)', short: 'Falcon 9', build: buildFalcon9, rows: F9_ROWS, recovery: F9_RECOVERY,
-    flight: { altitude: 200e3, insertion: 'direct', kickAngle: 3, kickAlt: 150, stageDelays: { stage2: 11 }, maxTime: 1000, site: 'cape', pitch: [[0,90],[10,90],[20,82],[40,62],[60,37.5],[80,35],[100,38],[120,37],[140,36],[152,39],[165,35],[200,28],[250,20],[300,17],[350,13],[400,10],[450,6],[500,3]] }, // re-fitted in 2.0 for the corrected fairing height
-    pitchProgram: { knots: [0, 10, 20, 40, 60, 80, 100, 120, 140, 152, 165, 200, 250, 300, 350, 400, 450, 500], values: [90, 90, 80, 60, 40, 39, 38, 37, 36, 35, 33, 28, 20, 17, 13, 10, 6, 3], freeFrom: 2 },
+    flight: { altitude: 200e3, insertion: 'direct', kickAngle: 3, kickAlt: 150, stageDelays: { stage2: 11 }, maxTime: 1000, site: 'cape', pitch: [[0,90],[10,90],[25,80],[50,62],[80,48],[115,36],[152,28]],
+      extraEvents(mission) { mission.events.push(predictive('ign2', 200e3, mission)); } },
+    pitchProgram: { knots: [0, 10, 25, 50, 80, 115, 152], values: [90, 90, 80, 62, 48, 36, 28], freeFrom: 2 },
     pitchLabel: 'Pitch programme FITTED to reach a 200 km orbit (not published data).',
     summary: 'Two-stage kerosene rocket, 22.8 t to low Earth orbit when not reused.',
     assumptions: [
@@ -522,8 +526,9 @@ export const VALIDATION_VEHICLES = [
   },
   {
     id: 'electron', name: 'Rocket Lab Electron', short: 'Electron', build: buildElectron, rows: EL_ROWS,
-    flight: { altitude: 500e3, inclination: 97.4, insertion: 'hohmann', kickAngle: 3, kickAlt: 150, stageDelays: { stage2: 7 }, maxTime: 1800, site: { id: 'mahia', name: 'Launch site approximately 39.26 S, 177.86 E (not verified in this session)', lat: -39.26, lon: 177.86 }, pitch: [[0,90],[8,90],[15,79],[30,77],[50,58],[70,48],[90,39],[110,32],[130,26],[155,30],[184,26],[220,20],[270,15],[320,10],[380,6],[440,3],[500,1],[540,0]] },
-    pitchProgram: { knots: [0, 8, 15, 30, 50, 70, 90, 110, 130, 155, 184, 220, 270, 320, 380, 440, 500, 540], values: [90, 90, 87, 77, 66, 56, 47, 40, 34, 30, 26, 20, 15, 10, 6, 3, 1, 0], freeFrom: 2 },
+    flight: { altitude: 500e3, inclination: 97.4, insertion: 'hohmann', kickAngle: 3, kickAlt: 150, stageDelays: { stage2: 7 }, maxTime: 5000, site: { id: 'mahia', name: 'Launch site approximately 39.26 S, 177.86 E (not verified in this session)', lat: -39.26, lon: 177.86 }, pitch: [[0,90],[8,90],[25,80],[50,65],[80,50],[115,38],[155,30]],
+      extraEvents(mission) { mission.events.push(predictive('ign2', 200e3, mission, { apoAlt: 500e3, inclination: 97.4 })); } },
+    pitchProgram: { knots: [0, 8, 25, 50, 80, 115, 155], values: [90, 90, 80, 65, 50, 38, 30], freeFrom: 2 },
     pitchLabel: 'Pitch programme FITTED to reach a 500 km orbit (not published data).',
     summary: 'Small two-stage launcher: 200 kg to a 500 km Sun-synchronous orbit.',
     assumptions: [
@@ -540,21 +545,14 @@ export const VALIDATION_VEHICLES = [
   },
   {
     id: 'atlas-v-551', name: 'Atlas V 551', short: 'Atlas V', build: buildAtlasV551, rows: ATLAS_ROWS,
-    flight: { altitude: 185e3, insertion: 'direct', kickAngle: 2, kickAlt: 150, insertionAlt: 90000, stageDelays: { stage2: 3 }, maxTime: 7200, site: 'cape',
-      pitch: [[0,90],[10,90],[20,70],[40,52.3],[60,41.3],[80,35],[100,32],[120,30],[150,30],[180,29.5],[230,28]],
+    flight: { altitude: 185e3, insertion: 'direct', kickAngle: 2, kickAlt: 150, insertionAlt: 90000, stageDelays: { stage2: 3 }, maxTime: 1500, site: 'cape',
+      pitch: [[0,90],[10,90],[25,78],[50,58],[80,44],[115,34]],
       extraEvents(mission) {   // strap-on solid boosters: lit with the core, jettisoned when they burn out
         mission.events.push({ id: 'bign', name: 'Solid boosters ignition', condition: { type: 'time', value: 0 }, action: { type: 'IGNITE', group: 'booster' }, status: 'pending' });
         mission.events.push({ id: 'bsep', name: 'Solid boosters burn out and separate', condition: { type: 'propellant', group: 'booster', op: '<=', value: 0.004 }, action: { type: 'SEPARATE', group: 'booster' }, status: 'pending' });
 
-        // a stored pitch table while the core burns, closed-loop steering from the Centaur on (as on the real vehicle)
-        // 2.9 TWO-BURN CENTAUR: burn 1 flies explicit guidance (reach 185 km with zero vertical speed; physics/guidance.js) into a 160 x 185 km
-        // parking orbit, the stage coasts once around the Earth and burn 2 circularises at the high point. Before 2.9 the Centaur burned once
-        // and the old altitude-hold law left a 182 x 427 km orbit.
-        mission.events.push({ id: 'closedloop', name: 'Closed-loop steering to orbit (Centaur burn 1)', condition: { type: 'event', id: 'ign2' }, action: { type: 'SET_GUIDANCE', mode: 'insertion', params: { targetAlt: 185e3, azimuth: mission.meta.azimuth, holdUntilAccel: 0.3, pitchRate: 3, explicit: true, minSinPitch: -0.2 } }, status: 'pending' });
-        const cut = mission.events.find((e) => e.id === 'cutoff');
-        if (cut) { cut.name = 'Centaur first cutoff (MECO-1, parking orbit)'; cut.condition = { type: 'all', conditions: [{ type: 'event', id: 'ign2' }, { type: 'periapsis', op: '>=', value: 160e3 }] }; }
-        mission.events.push({ id: 'circ', name: 'Centaur second burn (circularise at the high point)', condition: { type: 'all', conditions: [{ type: 'event', id: 'cutoff', delay: 60 }, { type: 'timeToApoapsis', op: '<=', value: 'halfBurn', burnGroup: 'stage2' }] },
-          action: { type: 'BURN', group: 'stage2', direction: 'prograde', until: { type: 'periapsis', op: '>=', value: 185e3 * 0.985 } }, status: 'pending' });
+        // a stored pitch table through the thick air, closed-loop steering for the rest of the core burn and the Centaur (as on the real vehicle)
+        mission.events.push(predictive('bsep', 185e3, mission, { delay: 20 }));
       } },
     pitchLabel: 'Pitch table for the first 230 s FITTED so that the published 551 payload reaches orbit (not published data); closed-loop explicit steering from the Centaur on, two Centaur burns (2.9).',
     summary: 'Two-stage kerolox/hydrolox rocket with five solid strap-on boosters (551 configuration).',
@@ -569,10 +567,12 @@ export const VALIDATION_VEHICLES = [
   },
   {
     id: 'ariane-5-eca', name: 'Ariane 5 ECA', short: 'Ariane 5', build: buildAriane5ECA, rows: ARIANE_ROWS,
-    flight: { altitude: 200e3, inclination: 5.24, insertion: 'direct', kickAngle: 2, kickAlt: 150, insertionAlt: 90000, stageDelays: { stage2: 3 }, maxTime: 1500, site: { id: 'kourou', name: 'Kourou, about 5.24 N, 52.77 W (not verified in this session)', lat: 5.24, lon: -52.77 },
+    flight: { altitude: 200e3, inclination: 5.24, insertion: 'direct', kickAngle: 2, kickAlt: 150, insertionAlt: 90000, stageDelays: { stage2: 3 }, maxTime: 2000, site: { id: 'kourou', name: 'Kourou, about 5.24 N, 52.77 W (not verified in this session)', lat: 5.24, lon: -52.77 },
+      pitch: [[0,90],[10,90],[25,80],[50,65],[80,52],[115,42],[150,36]],
       extraEvents(mission) {   // strap-on solid boosters: lit with the core, jettisoned when they burn out
         mission.events.push({ id: 'bign', name: 'Solid boosters ignition', condition: { type: 'time', value: 0 }, action: { type: 'IGNITE', group: 'booster' }, status: 'pending' });
         mission.events.push({ id: 'bsep', name: 'Solid boosters burn out and separate', condition: { type: 'propellant', group: 'booster', op: '<=', value: 0.004 }, action: { type: 'SEPARATE', group: 'booster' }, status: 'pending' });
+        mission.events.push(predictive('bsep', 200e3, mission, { delay: 5, inclination: 5.24 }));
       } },
     pitchLabel: 'Generic gravity turn + closed-loop insertion of the simulator (nothing fitted).',
     summary: 'Hydrolox core stage with two large solid boosters and a restartable-class upper stage (single burn).',
@@ -590,11 +590,11 @@ export const VALIDATION_VEHICLES = [
   {
     id: 'soyuz-2-1a', name: 'Soyuz-2.1a', short: 'Soyuz', build: buildSoyuz21a, rows: SOYUZ_ROWS,
     flight: { altitude: 240e3, inclination: 51.6, insertion: 'direct', kickAngle: 2, kickAlt: 150, insertionAlt: 90000, stageDelays: { stage2: 2 }, maxTime: 1500, site: { id: 'baikonur', name: 'Baikonur, about 46.0 N, 63.6 E (not verified in this session)', lat: 46.0, lon: 63.56 },
-      pitch: [[0,90],[10,90],[20,81],[40,70],[60,57],[80,47],[100,46],[118,38],[150,34],[200,27],[286,20],[400,4]],
+      pitch: [[0,90],[10,90],[25,80],[50,65],[80,52],[130,40]],
       extraEvents(mission) {   // four strap-on boosters: lit with the core, jettisoned when they burn out
         mission.events.push({ id: 'bign', name: 'Strap-on boosters ignition', condition: { type: 'time', value: 0 }, action: { type: 'IGNITE', group: 'booster' }, status: 'pending' });
         mission.events.push({ id: 'bsep', name: 'Strap-on boosters burn out and separate', condition: { type: 'propellant', group: 'booster', op: '<=', value: 0.004 }, action: { type: 'SEPARATE', group: 'booster' }, status: 'pending' });
-        mission.events.push({ id: 'closedloop', name: 'Closed-loop steering to orbit', condition: { type: 'event', id: 'ign2' }, action: { type: 'SET_GUIDANCE', mode: 'insertion', params: { targetAlt: 240e3, azimuth: mission.meta.azimuth, holdUntilAccel: 0.3, pitchRate: 3 } }, status: 'pending' });
+        mission.events.push(predictive('bsep', 240e3, mission, { delay: 10, inclination: 51.6 }));
       } },
     pitchLabel: 'Pitch table for the core burn FITTED so that the published payload reaches orbit (not published data); closed-loop steering from the third stage on.',
     summary: 'Two-and-a-half-stage kerolox rocket: four liquid strap-ons and a core stage lit together, then a third stage (Soyuz-2.1a).',
@@ -609,9 +609,9 @@ export const VALIDATION_VEHICLES = [
   },
   {
     id: 'vega', name: 'Vega', short: 'Vega', build: buildVega, rows: VEGA_ROWS,
-    flight: { altitude: 700e3, inclination: 90, insertion: 'direct', kickAngle: 2, kickAlt: 150, insertionAlt: 90000, stageDelays: { stage2: 2, stage3: 2, stage4: 4 }, maxTime: 2500, site: 'kourou',
-      pitch: [[0,90],[10,90],[20,84],[40,84],[60,67],[80,54],[100,44],[130,40],[170,12],[220,14],[330,-5]],
-      extraEvents(mission) { mission.events.push({ id: 'closedloop', name: 'Closed-loop steering to orbit', condition: { type: 'event', id: 'ign4' }, action: { type: 'SET_GUIDANCE', mode: 'insertion', params: { targetAlt: 700e3, azimuth: mission.meta.azimuth, holdUntilAccel: 0.05, pitchRate: 2 } }, status: 'pending' }); } },
+    flight: { altitude: 700e3, inclination: 90, insertion: 'hohmann', kickAngle: 2, kickAlt: 150, insertionAlt: 90000, stageDelays: { stage2: 2, stage3: 2, stage4: 4 }, maxTime: 6000, site: 'kourou',
+      pitch: [[0,90],[10,90],[25,80],[50,65],[80,50],[115,38],[190,25]],
+      extraEvents(mission) { mission.events.push(predictive('ign3', 200e3, mission, { apoAlt: 700e3, inclination: 90 })); } },
     pitchLabel: 'Pitch table for the three solid stages FITTED so that the published payload reaches orbit (not published data); closed-loop steering from the AVUM on.',
     summary: 'Three solid-propellant stages and a small liquid upper stage (AVUM).',
     assumptions: [
@@ -626,11 +626,11 @@ export const VALIDATION_VEHICLES = [
   {
     id: 'pslv-xl', name: 'PSLV-XL', short: 'PSLV', build: buildPSLV, rows: PSLV_ROWS,
     flight: { altitude: 200e3, inclination: 30, insertion: 'direct', kickAngle: 2, kickAlt: 150, insertionAlt: 90000, stageDelays: { stage2: 0.5, stage3: 1, stage4: 4 }, maxTime: 2500, site: { id: 'sriharikota', name: 'Sriharikota, about 13.7 N, 80.2 E (not verified in this session)', lat: 13.72, lon: 80.23 },
-      pitch: [[0,90],[10,90],[20,74],[40,56.3],[60,48],[80,40],[110,33],[150,22],[200,16],[262,20],[400,14]],
+      pitch: [[0,90],[10,90],[25,78],[50,62],[80,48],[112,36]],
       extraEvents(mission) {
         mission.events.push({ id: 'bign', name: 'Strap-on motors ignition', condition: { type: 'time', value: 0 }, action: { type: 'IGNITE', group: 'booster' }, status: 'pending' });
         mission.events.push({ id: 'bsep', name: 'Strap-on motors burn out and separate', condition: { type: 'propellant', group: 'booster', op: '<=', value: 0.004 }, action: { type: 'SEPARATE', group: 'booster' }, status: 'pending' });
-        mission.events.push({ id: 'closedloop', name: 'Closed-loop steering to orbit', condition: { type: 'event', id: 'ign3' }, action: { type: 'SET_GUIDANCE', mode: 'insertion', params: { targetAlt: 200e3, azimuth: mission.meta.azimuth, holdUntilAccel: 0.1, pitchRate: 2 } }, status: 'pending' });
+        mission.events.push(predictive('ign2', 200e3, mission, { inclination: 30 }));
       } },
     pitchLabel: 'Pitch table for the first stages FITTED so that the published payload reaches orbit (not published data); closed-loop steering from the third stage on.',
     summary: 'Four-stage solid / liquid / solid / liquid rocket with six solid strap-on motors (PSLV-XL).',

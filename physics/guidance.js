@@ -168,6 +168,23 @@ function ascent(g, c, fr, tm) {
   return insertion(g, c, fr);
 }
 
+/**
+ * Horizontal thrust direction that also turns the flight into the wanted orbital plane (params.inclination, deg): point along the velocity still to be
+ * gained. At this latitude an orbit of inclination i heads for the azimuth sin(az) = cos(i) / cos(latitude), measured in the non-rotating frame.
+ */
+function planeSteering(g, c, fr, vh, vt, hdir) {
+  const p = g.params, m = g.memo;
+  if (p.inclination == null || vt < 500) return hdir;
+  const s = clamp(Math.cos(p.inclination * DEG) / Math.max(Math.hypot(fr.up[0], fr.up[1]), 1e-6), -1, 1), cn = Math.sqrt(1 - s * s) * (dot(vh, fr.north) >= 0 ? 1 : -1);
+  const want = add(scale(fr.east, s), scale(fr.north, cn)), vOrb = Math.sqrt(c.mu / (c.radius + (p.targetAlt ?? 200000)));
+  const gain = sub(scale(want, vOrb), vh), left = len(gain);
+  if (left > 150 || !m.yaw) {   // near the end the remaining velocity is too small to point along: hold the last yaw angle
+    const side = [fr.up[1] * hdir[2] - fr.up[2] * hdir[1], fr.up[2] * hdir[0] - fr.up[0] * hdir[2], fr.up[0] * hdir[1] - fr.up[1] * hdir[0]];
+    m.yaw = clamp(Math.atan2(dot(gain, side), Math.max(dot(gain, hdir), 1)), -0.6, 0.6); m.side = side;
+  }
+  return norm(add(scale(hdir, Math.cos(m.yaw)), scale(m.side, Math.sin(m.yaw))));
+}
+
 // ---------------- closed-loop altitude-hold insertion steering ----------------
 function insertion(g, c, fr) {
   const p = g.params;
@@ -201,7 +218,7 @@ function insertion(g, c, fr) {
       if (g.lastPhi === undefined) g.lastPhi = Math.atan2(vr, Math.max(vt, 1));
       const lim = (p.pitchRate ?? 3) * DEG * dt; g.lastPhi += clamp(s.pitch - g.lastPhi, -lim, lim);
       phi = g.lastPhi;
-      return { dir: norm(add(scale(up, Math.sin(phi)), scale(hdir, Math.cos(phi)))), throttle: null, info: { phase: 'predictive', pitch: phi / DEG, tgo: s.tgo, short: s.short, miss: s.miss } };
+      return { dir: norm(add(scale(up, Math.sin(phi)), scale(planeSteering(g, c, fr, vh, vt, hdir), Math.cos(phi)))), throttle: null, info: { phase: 'predictive', pitch: phi / DEG, tgo: s.tgo, short: s.short, miss: s.miss } };
     }
   }
   if (p.holdUntilAccel != null) {
