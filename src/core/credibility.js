@@ -198,7 +198,7 @@ export function assessVehicle(study) {
     id: V.id, name: V.name, short: V.short, kind: 'vehicle',
     outcome: { ok: study.nominal.ok, reason: study.nominal.reason, status: study.nominal.status, how: V.flight?.suborbital ? 'Crossed 100 km (the Karman line)' : 'Mission ended in a clean orbit' },
     dispersed: { n: study.runs.length, ok: okRuns, rate: study.runs.length ? okRuns / study.runs.length : null, ci: wilson(okRuns, study.runs.length), inOrbit },
-    fitted: !!V.flight?.pitch, suborbital: !!V.flight?.suborbital, pitchLabel: V.pitchLabel, rows,
+    fitted: /FITTED|TUNED/.test(V.pitchLabel ?? ''), suborbital: !!V.flight?.suborbital, pitchLabel: V.pitchLabel, rows,
   };
 }
 
@@ -281,12 +281,12 @@ export function credibilityScores(cases, H, evidence = {}) {
   const F = [];
   {
     const ap = evidence.analyticTotal ? evidence.analyticPass / evidence.analyticTotal : 0;
-    const level = !evidence.unitTests ? 0 : evidence.unitTests >= 200 && ap === 1 ? 2 : 1;
-    F.push({ id: 'verification', name: 'Verification', level, why: `${evidence.unitTests ?? 0} automated unit tests (${evidence.testFiles ?? 0} files); ${evidence.analyticPass ?? 0} of ${evidence.analyticTotal ?? 0} textbook orbit and J2 checks pass; J3/J4 gravity checked against the gradient of the potential.`, next: 'Level 3 needs a documented numerical-error study (step-size convergence of each flight) and a cross-check against an independent tool such as GMAT.' });
+    const level = !evidence.unitTests ? 0 : evidence.unitTests >= 200 && ap === 1 ? (evidence.convergence && evidence.crossCheck ? 3 : 2) : 1;
+    F.push({ id: 'verification', name: 'Verification', level, why: `${evidence.unitTests ?? 0} automated unit tests (${evidence.testFiles ?? 0} files); ${evidence.analyticPass ?? 0} of ${evidence.analyticTotal ?? 0} textbook orbit and J2 checks pass; J3/J4 gravity checked against the gradient of the potential.${evidence.convergence ? ' Three launches were flown with five step sizes: the answers settle (documentation/CONVERGENCE.md).' : ''}${evidence.crossCheck ? ' Planet positions, Earth, Moon and Mars orientation, the air models and two orbits agree with JPL Horizons, the IAU ERFA library, the original NRLMSISE-00 code and an independent SciPy integration (tests/crosscheck.test.js).' : ''}`, next: evidence.convergence && evidence.crossCheck ? 'Level 4 needs formal error estimates for every feature, and a whole launch checked against another launch simulator.' : 'Level 3 needs a documented numerical-error study (step-size convergence) and a cross-check against an independent tool.' });
   }
   {
     const level = pr.total === 0 ? 0 : pr.total < 5 || caseWithPred < 3 ? 1 : consFrac >= 0.75 && H.flights.ok === H.flights.total ? 3 : 2;
-    F.push({ id: 'validation', name: 'Validation', level, why: `${pr.total} independent predictions from ${caseWithPred} cases compared with flight data with error bars: ${pr.consistent} consistent, ${pr.tension} in tension, ${pr.inconsistent} inconsistent. ${H.flights.total - H.flights.ok} of ${H.flights.total} nominal rocket flights fail. ${H.notEvidence} other graded rows are calibration, targets, plan or build checks and are not counted.`, next: 'Level 3 needs most predictions inside their error bars, every nominal flight succeeding, and predictions that were not used to tune the model (no fitted pitch tables).' });
+    F.push({ id: 'validation', name: 'Validation', level, why: `${pr.total} independent predictions from ${caseWithPred} cases compared with flight data with error bars: ${pr.consistent} consistent, ${pr.tension} in tension, ${pr.inconsistent} inconsistent. ${H.flights.total - H.flights.ok} of ${H.flights.total} nominal rocket flights fail. ${H.notEvidence} other graded rows are calibration, targets, plan or build checks and are not counted.`, next: 'Level 3 needs most predictions inside their error bars, every nominal flight succeeding, and predictions that were not used to tune the model. Level 4 needs measured data for the whole range of flights the app offers.' });
   }
   {
     const level = withSigma === allRows.length ? 2 : 1;
@@ -294,12 +294,12 @@ export function credibilityScores(cases, H, evidence = {}) {
   }
   {
     const level = dispersedDone === 0 ? 0 : dispersedDone < vehicles.length ? 1 : 2;
-    F.push({ id: 'uncertainty', name: 'Results uncertainty', level, why: `${dispersedDone} of ${vehicles.length} rockets flown ${vehicles[0]?.dispersed?.n ?? 0}+ times with ${SIM_DISPERSIONS.length} dispersed inputs (thrust, Isp, propellant, dry mass, air density). The model-form error is estimated from the misses (median ${H.medianModelForm == null ? '–' : `${(H.medianModelForm * 100).toFixed(1)} %`} of the published value).`, next: 'Level 3 needs dispersions of the aerodynamics, guidance and winds, and a model-form term carried into every prediction.' });
+    F.push({ id: 'uncertainty', name: 'Results uncertainty', level, why: `${dispersedDone} of ${vehicles.length} rockets flown ${vehicles[0]?.dispersed?.n ?? 0}+ times with ${SIM_DISPERSIONS.length} dispersed inputs (${SIM_DISPERSIONS.map((d) => d.label.toLowerCase()).join(', ')}). The model-form error is estimated from the misses (median ${H.medianModelForm == null ? '–' : `${(H.medianModelForm * 100).toFixed(1)} %`} of the published value).`, next: 'Level 3 needs dispersions of the aerodynamics, guidance and winds, and a model-form term carried into every prediction.' });
   }
   {
     const level = meanRate >= 0.9 ? 2 : meanRate >= 0.5 ? 1 : 0;
     const meanOrbit = vehicles.length ? vehicles.reduce((s, c) => s + (c.dispersed?.n ? c.dispersed.inOrbit / c.dispersed.n : 0), 0) / vehicles.length : 0;
-    F.push({ id: 'robustness', name: 'Results robustness', level, why: `On average ${(meanRate * 100).toFixed(0)} % of dispersed flights still end in a clean orbit or reach their goal (${(meanOrbit * 100).toFixed(0)} % at least get into orbit). Fitted pitch tables and the end-of-mission logic fail when the vehicle is a little heavier or weaker than nominal, and every rocket flies its published maximum payload with no reserve.`, next: 'Level 2+ needs closed-loop guidance (Powered Explicit Guidance) instead of fitted pitch tables, so that small changes do not break the flight.' });
+    F.push({ id: 'robustness', name: 'Results robustness', level, why: `On average ${(meanRate * 100).toFixed(0)} % of dispersed flights still end in a clean orbit or reach their goal (${(meanOrbit * 100).toFixed(0)} % at least get into orbit). Since 3.0 closed-loop guidance corrects for a rocket that is a little heavier or weaker than planned. Every rocket still flies its published maximum payload, so little reserve is left.`, next: 'Level 3 needs a sensitivity study of every input, the first-stage steering included, and engine-out cases.' });
   }
   F.push({ id: 'history', name: 'Use history', level: 0, why: 'The simulator has not been used to make a real flight decision, and its predictions have not been checked against a flight that happened after them.', next: 'Predict a launch before it flies and compare afterwards.' });
   F.push({ id: 'management', name: 'M&S management', level: evidence.ci ? 2 : 1, why: `Version control on GitHub, changelogs for every release, ${evidence.ci ? 'automated tests on every change (GitHub Actions), ' : ''}generated validation results with dates.`, next: 'Level 3 needs configuration control of the input data and a written M&S plan.' });

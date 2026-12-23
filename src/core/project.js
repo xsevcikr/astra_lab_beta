@@ -186,7 +186,7 @@ function hash53(str, seed = 0) {
   h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
 }
-export const APP_MODEL_VERSION = '2.9.0';
+export const APP_MODEL_VERSION = '3.0.0';
 /** Fingerprint of everything that decides a flight: vehicle, mission, environment (weather), settings (gravity model, time step) and commands. */
 export function inputFingerprint(rec) {
   return hash53(stable({ vehicle: rec.vehicle, mission: rec.mission, environment: rec.environment, settings: { ...rec.settings, recordMax: undefined, coastCap: undefined }, commands: rec.commands ?? [] }));

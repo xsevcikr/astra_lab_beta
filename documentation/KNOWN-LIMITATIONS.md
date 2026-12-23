@@ -1,6 +1,16 @@
 # Known limitations
 
-Read this before you rely on any number. ASTRA LAB is a simplified engineering laboratory.
+Read this before you rely on any number. ASTRA LAB is a simplified engineering laboratory. The sections are in the order they were written; where an older note and *Added in 3.0* disagree, 3.0 is right.
+
+## Added in 3.0
+* **Curiosity:** the peak heating comes about 8 s late and the peak deceleration is about 11 g instead of 12.6 g; touchdown is about 28 s early (no divert manoeuvre). The air above 30 km is an assumed typical profile.
+* **Apollo 11:** entry to splashdown is about a minute shorter than flown (the crew steered to a point farther away to avoid a storm; the model has no such target), and the lunar orbit insertion burn is about 2 % smaller. The burn home is about 10 % larger than flown (1,106 against 1,001 m/s), just outside its band.
+* **Input data:** only the Saturn V (NASA flight evaluation report) and Electron (maker's payload guide) take their main masses and thrust from the maker or a flight report. The other seven use the numbers on Wikipedia pages, which are linked in the app.
+* **New Shepard** has two throttle values tuned to its published apogee and top speed. It flies only 6 km above the 100 km line, so about a quarter of the slightly weaker or heavier copies stay below it.
+* **First stages** still fly a stored pitch table, as real rockets do in thick air. The tables of the Saturn V, Electron and Vega are fitted or tuned; the others are plain round numbers.
+* **Orientation:** nutation has only the main terms (good to about an arcsecond) and polar motion (up to 15 m on the ground) is not modelled. The Moon uses the IAU mean-axis formula, not the DE440 libration angles.
+* **Space weather** is stored per day; the 3-hour changes inside a storm are not used. After the last stored day the user has to type in a value.
+* No outside engineer has reviewed the simulator and it has not yet predicted a launch before it flew.
 
 ## What was and was not verified
 
@@ -113,7 +123,7 @@ Read this before you rely on any number. ASTRA LAB is a simplified engineering l
 * Real satellite clouds are a fixed map; they do not move or match any date.
 
 ## Added in 2.9
-* Real weather (Open-Meteo): a model forecast on 10 pressure levels up to about 20 km plus the ground, not a measured balloon sounding. It is used through the same sounding path, so above the top the standard atmosphere is blended in. Only the Open-Meteo forecast endpoint is allowed, so dates older than about 92 days or more than 16 days ahead fall back to the current hour; there is no historical archive. The desktop app only (the browser build never goes online).
+* Real weather (Open-Meteo): a model forecast on 10 pressure levels up to about 20 km plus the ground, not a measured balloon sounding. It is used through the same sounding path, so above the top the standard atmosphere is blended in. Only the Open-Meteo forecast endpoint is allowed, so dates older than about 92 days or more than 16 days ahead fall back to the current hour; there is no historical weather archive. The desktop app only (the browser build never goes online).
 * Launch weather rules: modelled on the NASA / Eastern Range lightning launch commit criteria and typical vehicle limits, simplified. The 15 m/s per km shear limit is illustrative, not a published vehicle value. Thick cloud is estimated from model cloud cover on pressure levels (only with Open-Meteo data); lightning needs your own observation, CAPE / lightning potential is only a hint. Anvil, debris-cloud, disturbed-weather, field-mill and triggered-lightning rules are not modelled. The rules read the project's environment, not a per-mission override.
 
 ## Added in 2.5

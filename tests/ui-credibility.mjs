@@ -19,16 +19,16 @@ try {
   const head = await page.locator('#cred-headline .v').innerText();
   check('the headline counts predictions inside the error bars', /^\d+ of \d+$/.test(head), head);
   check('failures are listed', await page.locator('#cred-failures li').count() >= 3);
-  check('a failed rocket flight is shown in red', await page.locator('#cred-failures li.failure').count() >= 1);
+  check('no rocket flight fails any more, so nothing is shown in red (3.0)', await page.locator('#cred-failures li.failure').count() === 0);
   check('eight credibility factors with meters', await page.locator('#cred-factors .cred-factor').count() === 8 && await page.locator('#cred-factors .cred-meter').count() === 8);
   check('the "what it is good for" warning is shown', /NOT good enough/.test(await page.locator('#cred-use').innerText()));
-  check('one card per rocket and mission case', await page.locator('.cred-case').count() === 13);
+  check('one card per rocket and mission case', await page.locator('.cred-case').count() === 14);
   const evRows = await page.locator('.cred-plot g[data-row]').count();
   await page.click('#cred-filter-all');
   const allRows = await page.locator('.cred-plot g[data-row]').count();
   check('"All rows" shows the calibration and build rows too', allRows > evRows && evRows > 0, `${evRows} -> ${allRows}`);
   check('the Saturn V card says its nominal flight succeeds', /succeeds/.test(await page.locator('#cred-saturn-v [data-testid="cred-outcome"]').innerText()));
-  check('the Vega card says its nominal flight fails', /FAILS/.test(await page.locator('#cred-vega [data-testid="cred-outcome"]').innerText()));
+  check('the Vega card says its nominal flight succeeds', /succeeds/.test(await page.locator('#cred-vega [data-testid="cred-outcome"]').innerText()));
   check('the sidebar has a Credibility entry', await page.locator('#nav [data-screen="credibility"], #nav [data-id="credibility"], #nav >> text=Credibility').count() >= 1);
   // live re-run of the quickest rocket
   await page.click('#cred-run-new-shepard');

@@ -60,7 +60,7 @@ function addAvionics(v, group) {
 }
 
 // ---- Saturn V (Apollo 11, AS-506) --------------------------------------------------------------------------------
-const ATLAS_THROTTLE = globalThis.__ATH ?? 0.82;   // tuned so that the core burns for the published 253 s
+const ATLAS_THROTTLE = 0.82;   // tuned so that the core burns for the published 253 s
 const SRC_PRESSKIT = 'https://www.nasa.gov/wp-content/uploads/static/apollo50th/pdf/A11_PressKit.pdf';
 const SRC_LVFEA = 'https://www.ibiblio.org/apollo/Documents/lvfea-AS506-Apollo11.pdf';
 const SRC_SIC = 'https://en.wikipedia.org/wiki/S-IC';
@@ -338,7 +338,7 @@ const ARIANE_ROWS = [
 const SRC_NS = 'https://en.wikipedia.org/wiki/New_Shepard';
 // FITTED (not published): throttle after the first 16 s and at cutoff, falling in a straight line between them. Two numbers tuned to two published ones, the
 // 106 km apogee and the 3,568 km/h top speed (up to 2.9 one constant throttle was tuned to the apogee alone and the rocket was 31 % too fast).
-const NS_THROTTLE = globalThis.__NSTHR ?? [1.02, 0.595];
+const NS_THROTTLE = [1.02, 0.595];
 const NS_INPUTS = { thrustSL: 490e3, burn: 141, launchMass: 35000, D: 3.8, height: 19.2, ispSlAssumed: 345, ispVacAssumed: 435, source: SRC_NS };
 export function buildNewShepard() {
   const N = NS_INPUTS;
