@@ -23,7 +23,7 @@ test('the Earth is tilted: the Sun climbs and falls by the obliquity (23.44 deg)
 });
 
 test('the Earth rotation angle at J2000 UT1 is the true 280.46 deg, and a surface point round-trips through latitude/longitude', () => {
-  assert.ok(Math.abs(rotationAngle('earth', convertTime(0, 'UT1', 'TDB')) / DEG - 280.46061837) < 1e-6);   // epoch = TDB, rotation follows UT1 (physics/time.js)
+  assert.ok(Math.abs(((rotationAngle('earth', convertTime(0, 'UT1', 'TDB')) / DEG - 280.46061837) % 360 + 540) % 360 - 180) < 1e-3);   // within the nutation (a few arcseconds); epoch = TDB, rotation follows UT1 (physics/time.js)
   const r = surfacePointInertial('earth', 28.573 * DEG, -80.649 * DEG, 123456, 6378137), ll = latLonFromInertial('earth', r, 123456);
   assert.ok(Math.abs(ll.lat / DEG - 28.573) < 1e-9 && Math.abs(ll.lon / DEG + 80.649) < 1e-9);
 });

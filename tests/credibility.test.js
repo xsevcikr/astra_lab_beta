@@ -62,14 +62,17 @@ test('rows that were tuned to match are labelled calibrated and the steering-fit
   assert.equal(VEHICLE_ROWS['saturn-v'].s1CutoffAlt.role, 'calibrated');
   assert.equal(VEHICLE_ROWS['new-shepard'].maxAlt.role, 'calibrated');     // throttle tuned to the published apogee
   assert.equal(VEHICLE_ROWS['atlas-v-551'].s1Burn.role, 'calibrated');     // RD-180 throttle tuned to the burn time
+  assert.equal(VEHICLE_ROWS.vega.reachedOrbit.role, 'calibrated');         // first-stage pitch table tuned to save propellant
+  // 3.0: the others reach orbit by closed-loop guidance; a prediction has to say that its first-stage table was not fitted
   for (const V of VALIDATION_VEHICLES) {
-    if (V.flight.pitch && V.rows.some((r) => r.metric === 'reachedOrbit')) assert.equal(VEHICLE_ROWS[V.id].reachedOrbit.role, 'calibrated', `${V.id}: pitch fitted to reach orbit`);
+    const u = VEHICLE_ROWS[V.id].reachedOrbit;
+    if (V.flight.pitch && u?.role === 'prediction') assert.match(u.basis, /Plain round-number pitch table/, `${V.id}: says that nothing was fitted`);
   }
-  assert.equal(VEHICLE_ROWS['ariane-5-eca'].reachedOrbit.role, 'prediction', 'Ariane 5 flies the generic gravity turn, nothing fitted');
+  assert.equal(MISSION_ROWS['msl-sim'].msLon.role, 'calibrated');          // the bank angle is tuned to the landing longitude
 });
 
 test('dispersions change thrust, Isp, propellant, dry mass and air density but never the payload; same seed, same draw', () => {
-  assert.deepEqual(SIM_DISPERSIONS.map((d) => d.id), ['thrust', 'isp', 'prop', 'dry', 'density']);
+  assert.deepEqual(SIM_DISPERSIONS.map((d) => d.id), ['thrust', 'isp', 'prop', 'dry', 'lift', 'density']);
   const a = buildFlight('falcon-9'), b = buildFlight('falcon-9'), c = buildFlight('falcon-9');
   disperse(a.vehicle, a.mission, makeRng(7)); disperse(b.vehicle, b.mission, makeRng(7));
   const base = buildFlight('falcon-9');
@@ -94,11 +97,11 @@ test('a real dispersed study: Saturn V nominal plus three dispersed flights give
   const nom = await flyCase('saturn-v', null);
   const a = assessVehicle({ id: 'saturn-v', n: 3, nominal: { metrics: nom.metrics, ok: nom.outcome.ok, reason: nom.outcome.reason }, runs });
   assert.equal(a.outcome.ok, true, 'Saturn V reaches its parking orbit');
-  const row = a.rows.find((r) => r.id === 's2CutoffT');
-  assert.ok(row.sigmaSim > 0 && row.sigmaPub === 2, 'S-II cutoff time has a simulator and a published error bar');
+  const row = a.rows.find((r) => r.id === 's2CutoffAlt');
+  assert.ok(row.sigmaSim > 0 && row.sigmaPub === 1000, 'S-II cutoff altitude has a simulator and a published error bar');
   assert.equal(row.role, 'prediction'); assert.equal(row.evidence, true);
   assert.equal(a.rows.find((r) => r.id === 'maxQT').evidence, false, 'calibrated rows are never evidence');
-  assert.ok(Math.abs(row.sim - nom.metrics.s2CutoffT) < 1e-9, 'the point is the nominal flight');
+  assert.ok(Math.abs(row.sim - nom.metrics.s2CutoffAlt) < 1e-9, 'the point is the nominal flight');
 });
 
 // ---- the stored results the page shows ----

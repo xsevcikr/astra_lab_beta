@@ -7,6 +7,7 @@ import { G0, SIGMA } from './constants.js';
 import { add, sub, scale, dot, cross, len, norm, clamp, qMul, qConj, qNormalize, qRotate, qFromXAxis, qFromTwoVectors, qFromAxisAngle, angleBetween, madd } from './vec.js';
 import { rk4Step, makeRk4Work, dp45Step, dp45Factor, makeDp45Work } from './integrator.js';
 import { getBody, bodyStateRelParent, bodyStateAbs, fromRoot, toRoot, convertFrame, rotationAngle, surfacePointInertial, corotationVelocity, spinVector, latLonFromInertial, localFrame, sunDirection, solarFlux, listBodies, msisAtPosition } from './bodies.js';
+import { observedSpaceWeather } from './space-weather.js';
 import { Atmosphere, resolveSpaceWeather, blendAtm, MSIS_TOP, PROFILE_BLEND } from './atmosphere.js';
 import { elementsFromState, circularOrbitState, circularSpeed } from './orbital.js';
 import { ispAtPressure } from './propulsion.js';
@@ -73,7 +74,7 @@ export class Simulation {
     // 2.1 environment: wind and air-density scaling (both off by default, so existing results do not change)
     const wd = this.env.wind, dsc = Number(this.env.densityScale);
     this._densityScale = Number.isFinite(dsc) && dsc > 0 ? dsc : 1;
-    this._msis = this.env.atmosphere === 'msis' ? resolveSpaceWeather(this.env.spaceWeather) : null;   // 2.9: NRLMSISE-00 for the Earth up to 1000 km, opt-in
+    this._msis = this.env.atmosphere === 'msis' ? resolveSpaceWeather((this.env.spaceWeather === 'observed' ? observedSpaceWeather(this.env.epoch) : null) ?? this.env.spaceWeather) : null;   // 2.9: NRLMSISE-00 for the Earth up to 1000 km, opt-in
     this._wind = wd && Number(wd.speed) ? (() => {
       const rr = makeRngLocal(wd.seed ?? 1), toDeg = ((wd.fromDeg ?? 270) + 180) * DEG;                    // direction the wind blows TOWARD
       return { speed: Number(wd.speed), te: Math.sin(toDeg), tn: Math.cos(toDeg), gust: Math.max(0, Math.min(1, wd.gustFraction ?? 0.25)), ph: [rr() * 6.283, rr() * 6.283],

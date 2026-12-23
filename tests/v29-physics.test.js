@@ -135,11 +135,10 @@ test('flight computer (settings.gnc): Soyuz still reaches orbit; margins, servo 
   assert.equal(s2.result.summary.finalOrbit.peri, s.result.summary.finalOrbit.peri);
 });
 
-test('two-burn Centaur: Atlas V 551 parks, coasts once around and circularises near 185 km (was 182 x 427 km with one burn)', () => {
+test('Centaur: Atlas V 551 reaches a round 185 km orbit in one burn with closed-loop guidance (3.0; 2.9 needed two burns, before that 182 x 427 km)', () => {
   const r = runValidationFlight('atlas-v-551');
   assert.equal(r.sim.result.status, 'SUCCESS', r.sim.result.reason);
   const ev = (id) => r.sim.executor.events.find((e) => e.id === id);
-  assert.equal(ev('cutoff').status, 'done'); assert.equal(ev('circ').status, 'done');
-  assert.ok(ev('circ').tDone - ev('cutoff').tDone > 3000, 'a parking-orbit coast between the two burns');
-  assert.ok(r.metrics.orbitPeri > 175e3 && r.metrics.orbitApo < 203.5e3, `${r.metrics.orbitPeri} x ${r.metrics.orbitApo}`);
+  assert.equal(ev('cutoff').status, 'done'); assert.equal(ev('closedloop').status, 'done');
+  assert.ok(r.metrics.orbitPeri > 180e3 && r.metrics.orbitApo < 190e3, `${r.metrics.orbitPeri} x ${r.metrics.orbitApo}`);
 });

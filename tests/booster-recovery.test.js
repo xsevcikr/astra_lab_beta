@@ -14,9 +14,10 @@ const fingerprint = (r) => {
 
 // Reference = the same flight on main WITHOUT the booster code: 74701e7dc497fb11 at 4451cda (2.8); a66a882fd0eaf441 at c5c2b7a
 // (DE440 ephemeris and UT1 Earth rotation changed every Earth launch).
-test('expendable Falcon 9 validation flight is bit-identical to the same flight without booster recovery (main c5c2b7a)', () => {
+// 3.0 changed the flight itself (closed-loop second stage, nose drag, precession, official rotation), so the reference is now the 3.0 flight: any later change to an expendable flight shows up here.
+test('expendable Falcon 9 validation flight is bit-identical to the same flight without booster recovery (3.0 reference)', () => {
   const r = runValidationFlight('falcon-9');
-  assert.equal(fingerprint(r), 'a66a882fd0eaf441');
+  assert.equal(fingerprint(r), '9612c7a9fd319a60');
   assert.equal(r.sim.result.summary.recovery, undefined);
   assert.equal(r.reached, true);
 });

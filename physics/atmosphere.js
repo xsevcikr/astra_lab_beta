@@ -153,8 +153,8 @@ export class Atmosphere {
 }
 export const universalGas = R_GAS;
 
-// 2.9: opt-in NRLMSISE-00 for the Earth (environment.atmosphere = 'msis'). Space weather is an input: the app is offline, so values come
-// from presets or the user (observed F10.7 and Ap: NOAA SWPC, https://www.swpc.noaa.gov).
+// 2.9: opt-in NRLMSISE-00 for the Earth (environment.atmosphere = 'msis'). Space weather is an input: presets, the user's
+// own numbers, or 'observed' (3.0): the real daily values of the flight date (physics/space-weather.js).
 export const SPACE_WEATHER_PRESETS = {
   quiet: { f107: 70, f107a: 70, ap: 4 },
   moderate: { f107: 150, f107a: 150, ap: 15 },

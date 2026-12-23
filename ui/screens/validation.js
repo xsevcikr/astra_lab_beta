@@ -1,4 +1,4 @@
-// Validation: three real rockets rebuilt from published numbers, flown in the simulator and compared with the published results.
+// Validation: nine real rockets rebuilt from published numbers, flown in the simulator and compared with the published results.
 // Nothing here is scripted: the comparison rows come from src/core/validation.js (real simulation + telemetry).
 import { h, clear } from '../lib/dom.js';
 import { panel } from '../lib/widgets.js';
@@ -169,9 +169,9 @@ export default {
     function render() {
       clear(page);
       page.append(h('div', { class: 'page-head' }, h('div', { class: 'grow' }, h('h1', null, 'Does it match real rockets?'),
-        h('p', null, 'We rebuilt three real rockets. Then we flew them here. Further down: real missions.'),
+        h('p', null, `We rebuilt ${VALIDATION_VEHICLES.length} real rockets. Then we flew them here. Further down: real missions.`),
         h('p', { class: 'muted' }, 'Green: close. Red: the model is off.')),
-        h('div', { class: 'val-actions' }, h('button', { class: 'btn primary', id: 'val-run-all', disabled: !!S.running || null, onclick: runAll }, 'Fly all three'),
+        h('div', { class: 'val-actions' }, h('button', { class: 'btn primary', id: 'val-run-all', disabled: !!S.running || null, onclick: runAll }, 'Fly them all'),
           h('button', { class: 'btn', id: 'val-to-credibility', onclick: () => app.navigate('credibility') }, 'Error bars and credibility'))));
       page.append(h('details', { class: 'more val-tol' }, h('summary', null, 'How we decide "matches"'),
         h('p', null, h('b', null, `±${TOLERANCE_NOTE.input.tol * 100}% for the build: `), TOLERANCE_NOTE.input.why),

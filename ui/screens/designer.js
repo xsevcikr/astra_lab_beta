@@ -61,6 +61,7 @@ export default {
         view.selected = S.sel;
         view.drawDesign(now, { showCG: S.cgOn && cgX != null, cgX });
         placeHandles();
+        if (view.tex && !view.tex.settled('earth')) needs = true;   // the Earth behind the rocket sharpens while its maps load
       }, app.settings.maxFps);
     }
     function setVehicleInView() {

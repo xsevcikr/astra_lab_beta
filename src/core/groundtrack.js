@@ -74,6 +74,7 @@ export function centralAngleDeg(lat1, lon1, lat2, lon2) {
 /** Elevation [deg] of a craft at (lat, lon, alt) seen from a station on a sphere of `radius`. */
 export function elevationDeg(st, lat, lon, alt, radius) {
   const g = centralAngleDeg(st.lat, st.lon, lat, lon) * DEG;
+  if (g * radius < 2 && alt > -1) return 90;   // on or right above the station: the stored longitude is only good to about a metre
   return Math.atan2(Math.cos(g) - radius / (radius + alt), Math.sin(g)) / DEG;
 }
 
@@ -172,7 +173,7 @@ export function commWindows(track, stations, { radius, minElevDeg = 5 } = {}) {
   for (const st of stations) {
     let open = null;
     for (let i = 0; i < track.t.length; i++) {
-      const el = track.alt[i] > 0 ? elevationDeg(st, track.lat[i], track.lon[i], track.alt[i], radius) : -90;
+      const el = track.alt[i] > -1 ? elevationDeg(st, track.lat[i], track.lon[i], track.alt[i], radius) : -90;
       if (el >= minElevDeg) { if (!open) open = { station: st.id, name: st.name, start: track.t[i], maxElev: el }; open.end = track.t[i]; open.maxElev = Math.max(open.maxElev, el); }
       else if (open) { out.push(open); open = null; }
     }

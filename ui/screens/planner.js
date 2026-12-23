@@ -89,6 +89,7 @@ export default {
         h('button', { class: 'btn primary std-only', disabled: !v, title: v ? '' : 'Create a vehicle first', onclick: newMissionDialog }, '＋ New mission…'),
         h('button', { class: 'btn std-only', disabled: !m || !v, onclick: () => app.navigate('simulation') }, '▶ Simulate')));
       if (v) page.append(beginnerPlanner(p, m, v));
+      else page.append(h('div', { class: 'beginner-only', id: 'planner-empty' }, panel(null, emptyState('You need a rocket first', 'Then you choose where it goes.', [h('button', { class: 'btn primary', onclick: starterRocket }, 'Build me a starter rocket')]))));
       if (!m) { page.append(h('div', { class: 'std-only' }, panel(null, emptyState('No mission yet', v ? 'Create a mission for the active vehicle. The planner builds a complete, executable timeline that you can then edit.' : 'Create a vehicle in the Vehicle Designer first.', [h('button', { class: 'btn primary', disabled: !v, onclick: newMissionDialog }, '＋ New mission…')])))); return; }
       const obj = m.objective ?? {};
       page.append(h('div', { class: 'grid g4 std-only' },
@@ -120,6 +121,11 @@ export default {
     }
 
     // ---------------------------------------------------------------- beginner view: choose a destination, read the steps, launch
+    async function starterRocket() {
+      const r = await app.api.execute('CREATE_VEHICLE', { type: 'rocket', auto: true, payloadMass: 100, targetAltitude: 200000, name: 'Starter rocket' });
+      if (!r.ok) return toast(r.message, 'bad', 7000);
+      commit('Starter rocket');
+    }
     function beginnerPlanner(p, m, v) {
       const box = h('div', { class: 'beginner-only planner-simple', id: 'planner-simple' });
       const isLauncher = v.type === 'rocket';
@@ -217,8 +223,8 @@ export default {
           realWeather(env)),
         h('div', { class: 'row', id: 'atmosphere-model' },
           h('label', { class: 'field' }, 'Earth atmosphere model', select([['us76', 'Standard 1976 (same everywhere and every day)'], ['msis', 'NRLMSISE-00 (place, season, Sun activity; up to 1000 km)']], env.atmosphere === 'msis' ? 'msis' : 'us76', (x) => { if (x === 'msis') { env.atmosphere = 'msis'; env.spaceWeather ??= 'moderate'; } else { delete env.atmosphere; delete env.spaceWeather; } commit('Change atmosphere model'); })),
-          env.atmosphere === 'msis' ? h('label', { class: 'field' }, 'Space weather (solar flux F10.7 / Ap)', select([['quiet', 'Quiet (70 / 4)'], ['moderate', 'Moderate (150 / 15)'], ['active', 'Active (250 / 50)'], ['storm', 'Geomagnetic storm (250 / 200)'], ...(typeof env.spaceWeather === 'object' ? [['custom', 'Custom values (from the project file)']] : [])], typeof env.spaceWeather === 'object' ? 'custom' : (env.spaceWeather ?? 'moderate'), (x) => { if (x !== 'custom') { env.spaceWeather = x; commit('Change space weather'); } })) : null),
-        env.atmosphere === 'msis' ? h('div', { class: 'muted', style: { fontSize: '12px' } }, 'Offline: no live data. Observed F10.7 and Ap for a date are published by NOAA SWPC; enter them in the project file as environment.spaceWeather = {f107, f107a, ap}. A loaded sounding or the tropical day is used below its top and blends into NRLMSISE-00 over the next 20 km.') : null,
+          env.atmosphere === 'msis' ? h('label', { class: 'field' }, 'Space weather (solar flux F10.7 / Ap)', select([['observed', 'The real Sun on the flight date (1957 to 2025)'], ['quiet', 'Quiet (70 / 4)'], ['moderate', 'Moderate (150 / 15)'], ['active', 'Active (250 / 50)'], ['storm', 'Geomagnetic storm (250 / 200)'], ...(typeof env.spaceWeather === 'object' ? [['custom', 'Custom values (from the project file)']] : [])], typeof env.spaceWeather === 'object' ? 'custom' : (env.spaceWeather ?? 'moderate'), (x) => { if (x !== 'custom') { env.spaceWeather = x; commit('Change space weather'); } })) : null),
+        env.atmosphere === 'msis' ? h('div', { class: 'muted', style: { fontSize: '12px' } }, 'The real daily values since October 1957 are built in (NOAA, GFZ, CelesTrak); outside that span the moderate values are used. A loaded sounding or the tropical day is used below its top and blends into NRLMSISE-00 over the next 20 km.') : null,
         h('div', { class: 'row' },
           h('label', { class: 'field' }, 'Air density', numberInput({ value: Math.round((env.densityScale ?? 1) * 100), min: 50, max: 150, step: 1, unit: '% of standard', width: '90px', onchange: (x) => { env.densityScale = Math.max(0.5, Math.min(1.5, x / 100)); commit('Change air density'); } })),
           h('label', { class: 'row', style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap' } }, h('input', { type: 'checkbox', id: 'env-tropical', checked: env.atmosphereProfile === 'tropical', onchange: (e) => { if (e.target.checked) env.atmosphereProfile = 'tropical'; else delete env.atmosphereProfile; commit('Change air profile'); } }), h('span', null, 'Warm tropical day (Florida summer air instead of the standard atmosphere; Earth only)')),

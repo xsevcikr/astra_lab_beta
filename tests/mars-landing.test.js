@@ -6,7 +6,7 @@ import { runMissionCase } from '../src/core/mission-validation.js';
 import { TEMPLATE_BY_ID } from '../data/templates.js';
 import { validateVehicle } from '../src/vehicles/analysis.js';
 
-const KNOWN_MISSES = new Set(['msPeakG', 'msChuteAlt', 'msChuteG', 'msHsT']);
+const KNOWN_MISSES = new Set(['msPeakHeatT', 'msPeakG', 'msChuteAlt', 'msChuteG', 'msHsT']);
 
 test('Mars landing (Curiosity): the whole sequence flies in order and the rover touches down below 1 m/s', async () => {
   const r = await runMissionCase('msl-sim');

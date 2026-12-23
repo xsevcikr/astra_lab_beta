@@ -34,8 +34,9 @@ export function buildFlight(id, opts = {}) {
   }
   if (F.suborbital) {   // a vertical flight to apogee instead of an orbit: engine shuts down when the propellant is gone, the flight runs on to apogee
     mission.events = mission.events.filter((e) => !['cutoff', 'circ', 'deploy', 'appendages', 'sunpoint', 'fairing'].includes(e.id));
-    mission.events.push({ id: 'cutoff', name: 'Main engine cutoff (propellant gone)', condition: { type: 'propellant', group: 'stage1', op: '<=', value: 0.004 }, action: { type: 'SHUTDOWN', group: 'stage1' }, status: 'pending' });
-    mission.objective = { type: 'suborbital', altitude: 1e9 };
+    mission.events.push({ id: 'cutoff', name: 'Main engine cutoff (propellant gone)', condition: { type: 'propellant', group: 'stage1', op: '<=', value: 0.004 }, action: { type: 'SHUTDOWN', group: 'stage1' }, status: 'pending' },
+      { id: 'apogee', name: 'Highest point: the flight has done its job', condition: { type: 'all', conditions: [{ type: 'event', id: 'cutoff', delay: 2 }, { type: 'verticalSpeed', op: '<=', value: 0 }] }, action: { type: 'END_MISSION', status: 'success' }, status: 'pending' });
+    mission.objective = { type: 'suborbital', altitude: 100e3 };   // the Karman line; the published apogee is a graded row
   }
   if (F.atmosphereProfile) mission.environment = { ...(mission.environment ?? {}), atmosphereProfile: F.atmosphereProfile };   // the day's atmosphere, where the source says it was not the standard one
   if (opts.recovery) {   // opt-in booster return: stage 1 cuts off with its recovery reserve still in the tanks and is flown back

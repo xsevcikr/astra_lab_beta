@@ -26,13 +26,13 @@ test('every published value has a number, a unit, a tolerance (or is context-onl
   assert.equal(TOLERANCE_NOTE.input.tol, 0.05); assert.equal(TOLERANCE_NOTE.flight.tol, 0.10);
 });
 
-test('unit conversions of the Apollo 11 press-kit table (feet to metres)', () => {
+test('the flown Apollo 11 values agree with each other and with the press-kit plan (feet to metres)', () => {
   const rows = byId('saturn-v').rows;
   const get = (id) => rows.find((r) => r.id === id).value;
-  assert.ok(Math.abs(get('maxQAlt') - 13218.0) < 1, 'Max-Q altitude 43,365 ft = 13.218 km');
-  assert.ok(Math.abs(get('s1CutoffAlt') - 66341.0) < 1, '217,655 ft = 66.34 km');
-  assert.ok(Math.abs(get('finalCutoffSpeed') - 7791.4) < 0.5, '25,562.4 ft/s = 7,791.4 m/s (orbital speed at 190 km is 7,79 km/s: the table is space-fixed)');
-  assert.ok(Math.abs(get('s2Burn') - (551.4 - 163.2)) < 1e-9, 'S-II burn = 9:11.4 - 2:43.2');
+  // 3.0: the rows are the FLOWN values of the flight evaluation report and no longer the press kit's plan
+  assert.ok(Math.abs(get('maxQAlt') / 0.3048 - 44600) < 200, 'Max-Q altitude about 44,500 ft');
+  assert.ok(Math.abs(get('finalCutoffSpeed') - 25562.4 * 0.3048) < 1, 'space-fixed speed at S-IVB cutoff, close to the planned 25,562.4 ft/s');
+  assert.ok(Math.abs(get('s2Burn') - (548.22 - 164.0)) < 1e-6, 'S-II burn = 548.22 s - 164.00 s');
 });
 
 test('grading logic: pass / fail / context / missing and the error sign', () => {
@@ -54,13 +54,13 @@ test('Saturn V (Apollo 11): reaches the 185 km parking orbit and reproduces the 
   const r = runValidationFlight('saturn-v');
   assert.ok(r.reached, r.sim.result.reason);
   const row = (id) => r.rows.find((x) => x.id === id);
-  for (const id of ['liftoffMass', 'liftoffThrust', 'maxQT', 'maxQSpeed', 's1CutoffT', 's1CutoffAlt', 's1CutoffSpeed', 's2CutoffAlt', 's2CutoffSpeed', 'finalCutoffSpeed', 'orbitPeri', 'orbitApo']) {
+  for (const id of ['liftoffMass', 'liftoffThrust', 'maxQT', 'maxQ', 'finalMass', 's1CutoffT', 's1CutoffAlt', 's1CutoffSpeed', 's2CutoffAlt', 's2CutoffSpeed', 'finalCutoffSpeed', 'orbitPeri', 'orbitApo']) {
     assert.equal(row(id).status, 'pass', `${id}: sim ${row(id).sim} vs ${row(id).value} (${(row(id).err * 100).toFixed(1)}%)`);
   }
   // 2.4: with the warm Florida day (AFGL tropical atmosphere) the Max-Q altitude matches too; with the standard atmosphere it is about 16% low whatever the pitch table
   assert.equal(row('maxQAlt').status, 'pass', `Max-Q altitude ${(row('maxQAlt').err * 100).toFixed(1)}%`);
   assert.ok(r.rows.every((x) => x.sim != null), 'every row measured');
-  assert.equal(row('maxQ').kind, 'context');   // 2.9: flown max-Q (flight evaluation report) is context only
+  assert.ok(Math.abs(row('maxQ').err) < 0.05, 'flown maximum dynamic pressure');
   // delta-v budget closes for a flight that is powered all the way (direct insertion)
   const tel = r.sim.telemetry, n = tel.count, sp = tel.column('speed');
   const b = deltaVBudget({ ideal: r.metrics.dvIdeal, gravity: r.metrics.dvGravity, drag: r.metrics.dvDrag, steering: r.metrics.dvSteering }, sp[0], sp[n - 1]);
@@ -73,7 +73,7 @@ test('validation flights are deterministic (same numbers twice)', () => {
   assert.equal(JSON.stringify(a.metrics), JSON.stringify(b.metrics));
 });
 
-test('Electron: reaches the 500 km orbit with its 200 kg payload; stage 1 matches with the official 190 kN lift-off thrust (2.9); the stage-2 burn is NOT matched', () => {
+test('Electron: reaches the 500 km orbit with its 200 kg payload; stage 1 matches with the official 190 kN lift-off thrust (2.9); the stage-2 burn matches since 3.0', () => {
   const r = runValidationFlight('electron');
   assert.ok(r.reached, r.sim.result.reason);
   const row = (id) => r.rows.find((x) => x.id === id);
@@ -81,8 +81,8 @@ test('Electron: reaches the 500 km orbit with its 200 kg payload; stage 1 matche
   assert.equal(row('orbitPeri').status, 'pass'); assert.equal(row('orbitApo').status, 'pass');
   // 2.9: sourced fixes (lift-off thrust 190 kN, stage-2 ignition L+162 s, 7 s coast) make stage 1 and the ignition time match
   for (const id of ['s1CutoffT', 's2IgnitionT']) assert.equal(row(id).status, 'pass', `${id}: ${row(id).sim} vs ${row(id).value}`);
-  // honest: the stage-2 burn is far shorter than the published one (no throttle history, no kick stage)
-  assert.equal(row('finalCutoffT').status, 'fail'); assert.ok(row('finalCutoffT').err < -0.15);
+  // 3.0: with closed-loop guidance the second stage burns as long as published (it was more than 15 % short before)
+  assert.equal(row('finalCutoffT').status, 'pass'); assert.ok(Math.abs(row('finalCutoffT').err) < 0.05);
 });
 
 test('Falcon 9: reaches ~200 km with the published 22.8 t payload; input rows and the corrected height (2.0) pass', () => {
@@ -106,10 +106,11 @@ test('Ariane 5 ECA: reaches the 200 km parking orbit with the published GTO payl
   for (const id of ['boosterBurn', 's1Burn', 'reachedOrbit']) assert.equal(row(id).status, 'pass', `${id}: ${row(id).sim} vs ${row(id).value}`);
 });
 
-test('New Shepard: input rows agree and, with the tuned average throttle (2.5), the apogee matches; the top speed is still about 30% high', () => {
+test('New Shepard: input rows agree and, with the tuned average throttle (2.5), the apogee and (3.0) the top speed match', () => {
   const r = runValidationFlight('new-shepard');
   const row = (id) => r.rows.find((x) => x.id === id);
   for (const id of ['liftoffMass', 'liftoffThrust', 's1CutoffT']) assert.equal(row(id).status, 'pass', id);
-  assert.equal(row('maxAlt').status, 'pass'); assert.equal(row('maxSpeed').status, 'fail', 'the published top speed is NOT matched; the page must keep saying so');
+  assert.equal(row('maxAlt').status, 'pass'); assert.equal(row('maxSpeed').status, 'pass', 'the throttle-down before cutoff brings the top speed to the published one');
+  assert.equal(r.sim.result.status, 'SUCCESS');
   assert.ok(row('maxAlt').sim > 100e3, 'it does fly above the Karman line');
 });
