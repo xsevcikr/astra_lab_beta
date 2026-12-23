@@ -1,7 +1,7 @@
 // Jettisoned stages, fairings and spent hardware keep flying after separation. They do not influence the vehicle any more,
 // so they are propagated on their own (RK4, point-mass gravity of the primary body + aerodynamic drag in the rotating
 // atmosphere) from the state recorded at the separation event. Deterministic: the same event always gives the same track.
-import { getBody, corotationVelocity, msisAtPosition } from './bodies.js';
+import { getBody, spinVector, msisAtPosition } from './bodies.js';
 import { MSIS_TOP } from './atmosphere.js';
 import { qMul, qFromAxisAngle, qNormalize } from './vec.js';
 
@@ -28,6 +28,7 @@ export function makeDebris(spec, state, groupLabel, opts = {}) {
   // a companion spacecraft (the command/service module after undocking) keeps its attitude: no tumbling, and it can be docked with again
   return {
     ...(opts.companion ? { companion: true } : {}),
+    epoch: opts.epoch ?? 0,
     ...(opts.atm ? { atm: opts.atm } : {}),   // 2.9: {model: 'msis', epoch, f107, f107a, ap} when NRLMSISE-00 is on
     id: `debris:${groupLabel}`, label: groupLabel, groups: spec.groups, t0: state.t, body: state.body, r, v, q: [...q],
     mass: spec.mass, area: spec.area, cd: DRAG_COEFF, cgSolo: spec.cgSolo, tumble: opts.companion ? [0, 0, 0] : TUMBLE,
@@ -45,8 +46,10 @@ export class DebrisTrack {
     this.d = d; this.body = getBody(d.body);
     this.T = [d.t0]; this.P = [[...d.r]]; this.V = [[...d.v]];
     this.impact = null;       // {t, r} once the object has hit the surface
+    this.spin = spinVector(d.body, (d.epoch ?? 0) + d.t0);   // rad/s, the turning ground and air (3.0: about the true axis)
     this.beta = d.mass > 0 ? (d.cd * d.area) / d.mass : 0;   // m2/kg
   }
+  _ground(r) { const w = this.spin; return [w[1] * r[2] - w[2] * r[1], w[2] * r[0] - w[0] * r[2], w[0] * r[1] - w[1] * r[0]]; }
   _acc(r, v, t) {
     const b = this.body, rr = Math.hypot(r[0], r[1], r[2]), g = -b.mu / (rr * rr * rr);
     let a = [g * r[0], g * r[1], g * r[2]];
@@ -55,7 +58,7 @@ export class DebrisTrack {
     const msis = this.d.atm?.model === 'msis' && b.id === 'earth';
     if (atm?.hasAtmosphere && alt < (msis ? MSIS_TOP : atm.height) && this.beta > 0) {
       const rho = msis ? msisAtPosition(r, this.d.atm.epoch + t, this.d.atm).rho : atm.density(Math.max(alt, 0));
-      const cv = corotationVelocity(b.id, r);
+      const cv = this._ground(r);
       const vr = [v[0] - cv[0], v[1] - cv[1], v[2] - cv[2]];
       const sp = Math.hypot(vr[0], vr[1], vr[2]);
       const k = -0.5 * rho * this.beta * sp;
@@ -88,7 +91,7 @@ export class DebrisTrack {
       if (a1 <= 0) {
         const f = a0 > 0 ? a0 / (a0 - a1) : 0;
         const ti = this.T[n] + f * dt;
-        const ri = r.map((x, i) => x + f * (r1[i] - x)), cv = corotationVelocity(this.body.id, ri);
+        const ri = r.map((x, i) => x + f * (r1[i] - x)), cv = this._ground(ri);
         // speed relative to the (rotating) ground at the impact point
         this.impact = { t: ti, r: ri, speed: Math.hypot(v[0] - cv[0], v[1] - cv[1], v[2] - cv[2]) };
         this.T.push(ti); this.P.push(this.impact.r); this.V.push([0, 0, 0]);

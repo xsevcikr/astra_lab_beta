@@ -2,7 +2,7 @@
 import { G0 } from './constants.js';
 import { solveCourseCorrection, planTransEarth, solveReturnCorrection } from './lunar-transfer.js';
 import { planLiftoff, planRendezvous, planIntercept } from './rendezvous.js';
-import { surfacePointInertial, localFrame, sunDirection } from './bodies.js';
+import { surfacePointInertial, corotationVelocity, localFrame, sunDirection } from './bodies.js';
 import { propagateKepler } from './orbital.js';
 import { norm, add, sub, scale, dot, cross, len, qRotate, angleBetween } from './vec.js';
 
@@ -238,7 +238,7 @@ export class MissionExecutor {
     const s = this.sim;
     if (s.primary.id !== 'earth') return { ok: false, done: true, message: 'Course targeting needs the ship to be in the Earth\'s sphere of influence' };
     const y = s.y, tAbs = s.env.epoch + s.t;
-    const sol = solveCourseCorrection([y[0], y[1], y[2]], [y[3], y[4], y[5]], tAbs, a.periapsis ?? 110e3, a.inclination != null ? { inclination: a.inclination } : {});
+    const sol = solveCourseCorrection([y[0], y[1], y[2]], [y[3], y[4], y[5]], tAbs, a.periapsis ?? 110e3, { ...(a.inclination != null && { inclination: a.inclination }), nbody: !!s.settings.thirdBody });
     if (!sol) return { ok: false, done: true, message: 'No small correction makes this trajectory pass the Moon at the target altitude' };
     this.plan = { dir: norm(sol.dv), dv: sol.dvMag, predicted: sol.predicted };
     if (sol.dvMag > 0.05) s.setGuidance('inertial', { vector: this.plan.dir });
@@ -250,7 +250,7 @@ export class MissionExecutor {
     const s = this.sim;
     if (s.primary.id !== 'earth') return { ok: false, done: true, message: 'Return targeting needs the ship to be in the Earth\'s sphere of influence' };
     const y = s.y;
-    const sol = solveReturnCorrection([y[0], y[1], y[2]], [y[3], y[4], y[5]], a.perigee ?? 45e3);
+    const sol = solveReturnCorrection([y[0], y[1], y[2]], [y[3], y[4], y[5]], a.perigee ?? 45e3, { nbodyAt: s.settings.thirdBody ? s.env.epoch + s.t : null });
     if (!sol) return { ok: false, done: true, message: 'No small correction gives the return path the wanted entry altitude' };
     this.plans[a.key ?? 'mcc'] = { t: s.t, dv: sol.dvMag, dir: norm(sol.dv) };
     if (sol.dvMag > 0.05) s.setGuidance('inertial', { vector: norm(sol.dv) });
@@ -269,7 +269,7 @@ export class MissionExecutor {
       const th = rate * dt + arc, rh = add(scale(e1, Math.cos(th)), scale(e2, Math.sin(th)));
       const tL = s.t + dt + (a.descentTime ?? 4180), sd = sunDirection(P.id, s.env.epoch + tL);
       const elev = Math.asin(Math.max(-1, Math.min(1, dot(rh, sd))));
-      const rising = P.omega * dot(sd, cross([0, 0, 1], rh)) > 0;    // the Moon's rotation carries the landing point towards the Sun
+      const rising = dot(sd, corotationVelocity(P.id, rh, s.env.epoch + tL)) > 0;    // the Moon's rotation carries the landing point towards the Sun
       const score = Math.abs(elev - target) + (rising ? 0 : 10);
       if (!best || score < best.score) best = { score, dt, elev };
     }

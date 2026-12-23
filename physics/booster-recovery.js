@@ -6,7 +6,7 @@
 // landing burn (one engine, "hoverslam": throttle chosen so a predicted fall with drag ends at touchdown speed + explicit-guidance divert to
 // the pad, a = -6 dp/T^2 - 4 dv/T as in the Moon landing guidance). Grid fins steer the predicted impact point onto the target in between. The whole flight is computed once at separation (deterministic), then served by DebrisTrack.stateAt for drawing.
 import { DebrisTrack } from './debris.js';
-import { corotationVelocity, surfacePointInertial, latLonFromInertial, localFrame } from './bodies.js';
+import { surfacePointInertial, latLonFromInertial, localFrame } from './bodies.js';
 import { ispAtPressure } from './propulsion.js';
 import { G0 } from './constants.js';
 import { qFromXAxis } from './vec.js';
@@ -16,6 +16,7 @@ const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const madd = (a, b, s) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
 const len = (a) => Math.hypot(a[0], a[1], a[2]);
 const unit = (a) => { const l = len(a); return l > 1e-9 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 0, 0]; };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const horiz = (a, up) => madd(a, up, -dot(a, up));
 
 /** Point on the sphere at great-circle distance d [m] along azimuth az [rad] from (lat, lon) [rad]. */
@@ -40,7 +41,7 @@ export class BoosterTrack extends DebrisTrack {
     let a = [g * r[0], g * r[1], g * r[2]];
     const alt = rr - b.radius, atm = b.atmosphereModel;
     if (atm?.hasAtmosphere && alt < atm.height) {
-      const vr = sub(v, corotationVelocity(b.id, r)), sp = len(vr);
+      const vr = sub(v, cross(this.spin, r)), sp = len(vr);
       const D = 0.5 * atm.density(Math.max(alt, 0)) * sp * sp * k.cd * k.area / m;
       if (sp > 1e-6) a = madd(a, vr, -D / sp);
       if (lf) a = madd(a, liftDir, lf * k.ld * D);
@@ -75,7 +76,7 @@ export class BoosterTrack extends DebrisTrack {
     const R = this.body.radius, k = this.d.recovery, e = k.engine, nE = k.entryEngines ?? 3;
     let entry = prop > 0 ? 'wait' : 'done';
     for (let n = 0; n < 8000; n++) {
-      const alt = len(r) - R, vrel = sub(v, corotationVelocity(this.body.id, r));
+      const alt = len(r) - R, vrel = sub(v, cross(this.spin, r));
       if (entry === 'wait' && alt <= k.entryAlt && dot(vrel, r) < 0) entry = 'on';
       if (entry === 'on' && (alt <= k.entryEndAlt || len(vrel) <= k.entryEndSpeed || prop <= 0)) entry = 'done';
       const dt = entry === 'on' ? 0.25 : alt > 90e3 ? 2 : alt > 5e3 ? 1 : 0.25;
@@ -91,13 +92,13 @@ export class BoosterTrack extends DebrisTrack {
   _fly() {
     const d = this.d, k = d.recovery, e = k.engine, b = this.body, R = b.radius;
     let r = [...d.r], v = [...d.v], t = d.t0, m = d.mass, prop = k.prop, ignitions = e.ignitions ?? 1;
-    let phase = k.boostback ? 'coast1' : 'coast2', burn = null, lastMiss = Infinity, cutAt = Infinity, nextPredict = 0, lf = 0, liftDir = [0, 0, 0], dir = unit(sub(corotationVelocity(b.id, r), v));
-    const ev = (name) => this.events.push({ t, name, alt: len(r) - R, speed: len(sub(v, corotationVelocity(b.id, r))), prop });
+    let phase = k.boostback ? 'coast1' : 'coast2', burn = null, lastMiss = Infinity, cutAt = Infinity, nextPredict = 0, lf = 0, liftDir = [0, 0, 0], dir = unit(sub(cross(this.spin, r), v));
+    const ev = (name) => this.events.push({ t, name, alt: len(r) - R, speed: len(sub(v, cross(this.spin, r))), prop });
     const thrustMax = (n, alt) => this._thrust(n, alt);
     const light = (name, n) => { if (ignitions <= 0 || prop <= 0) { ev(`${name} skipped (${ignitions <= 0 ? 'no ignitions left' : 'no propellant'})`); return null; } ignitions--; ev(`${name} start`); return { n, name }; };
     let land = null;
     for (let step = 0; step < 400000 && !land; step++) {
-      const rr = len(r), alt = rr - R, up = unit(r), vrel = sub(v, corotationVelocity(b.id, r)), vUp = dot(vrel, up);
+      const rr = len(r), alt = rr - R, up = unit(r), vrel = sub(v, cross(this.spin, r)), vUp = dot(vrel, up);
       const dt = phase === 'landing' && alt < 2000 ? 0.02 : 0.1;
       let F = 0, throttle = 0;
       if (phase === 'coast1' && t >= d.t0 + (k.boostbackDelay ?? 10)) { burn = light('Boostback burn', k.boostbackEngines ?? 3); phase = burn ? 'boostback' : 'coast2'; }
@@ -156,7 +157,7 @@ export class BoosterTrack extends DebrisTrack {
       const a0 = alt, a1 = len(r1) - R;
       if (a1 <= 0) {   // touchdown (or impact)
         const f = a0 > 0 ? a0 / (a0 - a1) : 0, ri = madd(r, sub(r1, r), f), vi = madd(v, sub(v1, v), f), ti = t + f * dt;
-        const upi = unit(ri), vg = sub(vi, corotationVelocity(b.id, ri)), ll = latLonFromInertial(b.id, ri, k.epoch + ti);
+        const upi = unit(ri), vg = sub(vi, cross(this.spin, ri)), ll = latLonFromInertial(b.id, ri, k.epoch + ti);
         const tilt = Math.acos(Math.min(1, Math.max(-1, dot(dir, upi)))) * 180 / Math.PI;
         const speed = len(vg), err = len(horiz(sub(ri, this._targetAt(ti)), upi));
         t = ti; ev(phase === 'landing' ? 'Touchdown' : 'Impact');

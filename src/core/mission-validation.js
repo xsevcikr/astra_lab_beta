@@ -9,6 +9,7 @@ import { getBody } from '../../physics/bodies.js';
 import { orbitalPeriod, escapeSpeed, hohmann } from '../../physics/orbital.js';
 import { Simulation } from '../../physics/simulation.js';
 import { simulateEntry, ENTRY_VEHICLES } from '../engineering/flight/entry.js';
+import { convertTime } from '../../physics/time.js';
 import { yieldToLoop } from './runner.js';
 
 const H = 3600, DAY = 86400, FT = 0.3048;
@@ -55,11 +56,12 @@ const ORBIT_ROWS = [
 ];
 
 // ---- Curiosity EDL --------------------------------------------------------------------------------------------------
-// Inputs from the mission: entry interface 125 km, 5.8 km/s, flight-path angle -15.5 deg, 4.5 m aeroshell (vehicle 'mars-lander').
+// Inputs from the mission: the entry state JPL reconstructed (3.0: src/missions/mars.js MSL_EDL has the source; before, rounded press values and a landing on
+// the average Mars sphere instead of the floor of Gale crater), 4.5 m aeroshell (vehicle 'mars-lander').
 // The guided bank-angle history is not published in a usable form; a constant 45 deg bank is ASSUMED (not fitted).
-export const MSL_INPUTS = { entryAlt: 125000, entrySpeed: 5800, gammaDeg: -15.5, bankDeg: 45 };
-function runMsl() {
-  const r = simulateEntry('mars-lander', { body: 'mars', ...MSL_INPUTS, record: false });
+export const MSL_INPUTS = { entryAlt: 126100, entrySpeed: 5844.3, gammaDeg: -16.133, bankDeg: 45, surfaceRadius: 3396000, groundAlt: -4920 };
+function runMsl(opts = {}) {
+  const r = simulateEntry('mars-lander', { body: 'mars', ...MSL_INPUTS, record: false, dispersions: opts.entryDispersion });
   const ev = r.timeline.events;
   const chute = ev.find((e) => e.type === 'parachute'), sep = ev.find((e) => e.type === 'separation');
   const num = (txt, re) => { const m = re.exec(txt ?? ''); return m ? Number(m[1]) : null; };
@@ -72,7 +74,7 @@ function runMsl() {
 const MSL_ROWS = [
   row('mslChuteT', 'Parachute opens (time after entry)', 'chuteT', 259.2, 's', 0.10, 'NASA timeline of the real landing: entry 10:10:45.7 PM PDT, parachute 10:15:04.9 PM', SRC_MSL_EDL),
   row('mslTouch', 'Touchdown (time after entry)', 'touchdownT', 431.6, 's', 0.10, 'NASA timeline of the real landing: touchdown 10:17:57.3 PM PDT ("seven minutes of terror")', SRC_MSL_EDL),
-  row('mslChuteAlt', 'Height when the parachute opens', 'chuteAlt', 10000, 'm', null, 'NASA example case: about 10 km. Context only: the simulator measures height above the average Mars radius, Gale crater lies about 4.5 km lower.', SRC_MSL_EDL),
+  row('mslChuteAlt', 'Height when the parachute opens', 'chuteAlt', 10000, 'm', null, 'NASA example case: about 10 km. Context only: height above the reference surface; the floor of Gale crater lies about 4.9 km lower.', SRC_MSL_EDL),
   row('mslChuteV', 'Speed when the parachute opens', 'chuteSpeed', 470, 'm/s', null, 'NASA example case: about 470 m/s. Context only (depends on the trigger rule).', SRC_MSL_EDL),
 ];
 
@@ -97,10 +99,12 @@ export function mslSimMetrics(sim) {
     chuteT: chute?.tDone ?? null, chuteAlt: val('radarAlt', chute?.tDone), chuteSpeed: val('surfSpeed', chute?.tDone), chuteMach: val('mach', chute?.tDone),
     hsT: hs?.tDone ?? null, hsAlt: val('radarAlt', hs?.tDone), bsT: bs?.tDone ?? null, bsAlt: val('radarAlt', bs?.tDone), touchdownT: land?.t ?? null };
 }
-async function runMslSim() {
+async function runMslSim(opts = {}) {
   const [{ buildMslLander }, { marsLandingMission }] = await Promise.all([import('../vehicles/msl.js'), import('../missions/mars.js')]);
   const v = buildMslLander();
-  const sim = new Simulation({ vehicle: v, mission: marsLandingMission(v) });
+  const mission = marsLandingMission(v);
+  opts.prepare?.(v, mission);   // the credibility study's random errors
+  const sim = new Simulation({ vehicle: v, mission });
   while (!sim.finished && sim.t < 1200) sim.step();
   return mslSimMetrics(sim);
 }
@@ -139,12 +143,15 @@ const MSL_SIM_ROWS = [
 // Ground elapsed times from the Apollo 11 Mission Report (MSC-00171, Table 3-I / 7-I). Inputs: the stored launch plan and the planned
 // 59.9 h trip home. Everything else is the flight.
 const APOLLO_ROWS = [
+  row('launchUtc', 'Launch time on 16 July 1969 found by the planner (hours UTC)', 'launchUtc', 13 + 32 / 60, 'h', null, 'Apollo 11 Mission Report: range zero 13:32:00 G.m.t. The planner knows only the day, the launch heading and the trip time.', SRC_A11),
+  row('landLon', 'Longitude of the landing place (INPUT: Sun height at landing)', 'landLon', 23.47, 'deg', null, 'NASA: Tranquility Base, 0.67 N, 23.47 E. Follows from the planned height of the Sun and the time of day on the Moon, so not graded.', SRC_A11),
+  row('splashLon', 'Longitude of the splashdown (degrees east)', 'splashLon', 190.85, 'deg', null, 'Apollo 11 Mission Report: 13.30 N, 169.15 W. Context: it moves 15 degrees with every hour of the trip home.', SRC_A11),
   row('tli', 'Burn toward the Moon ends (TLI cutoff)', 'tliT', get('2:50:03'), 's', 0.10, 'Apollo 11 Mission Report: TLI cutoff 002:50:03', SRC_A11),
   row('loi', 'Captured by the Moon (LOI-1 cutoff)', 'loiT', get('75:55:48'), 's', 0.10, 'Apollo 11 Mission Report: LOI-1 ignition 075:49:50, 357.5 s burn', SRC_A11),
   row('loiDv', 'Size of the lunar orbit insertion burn', 'loiDv', 2917 * FT, 'm/s', 0.10, 'Apollo 11 Mission Report: LOI-1 2,917 ft/s', SRC_A11),
   row('land', 'Lunar landing', 'landT', get('102:45:40'), 's', 0.10, 'Apollo 11 Mission Report: landing 102:45:40', SRC_A11),
   row('dock', 'Docking after liftoff from the Moon', 'dockT', get('128:03:00'), 's', 0.10, 'Apollo 11 Mission Report: docking 128:03:00', SRC_A11),
-  row('teiDv', 'Size of the burn home (TEI)', 'teiDv', 3283.6 * FT, 'm/s', 0.10, 'Apollo 11 Mission Report: TEI 3,283.6 ft/s. Since 2.7 the simulator plans a 70 h trip home (59.9 h needs about 15 % more at its launch date), so this is not the same burn.', SRC_A11),
+  row('teiDv', 'Size of the burn home (TEI)', 'teiDv', 3283.6 * FT, 'm/s', 0.10, 'Apollo 11 Mission Report: TEI 3,283.6 ft/s. The burn that gives the real 59.6 h trip home; its size depends on the plane of the lunar orbit, which is a few degrees off here.', SRC_A11),
   row('ei', 'Back at the top of Earth\'s atmosphere (entry interface)', 'entryT', get('195:03:06'), 's', 0.10, 'Apollo 11 Mission Report: entry interface 195:03:06', SRC_A11),
   row('splash', 'Entry interface to splashdown', 'entryToSplash', get('195:18:35') - get('195:03:06'), 's', 0.10, 'Apollo 11 Mission Report: splashdown 195:18:35, 15.5 minutes after entry interface. The simulator flies a lifting entry with parachutes (ASSUMED capsule lift-to-drag 0.34 and a simple bank law).', SRC_A11),
   row('entryG', 'Highest push on the crew during entry', 'entryPeakG', 6.5, 'g', 0.15, 'Apollo 11 entry: about 6.5 g (Apollo 11 Mission Report, entry flight data). The bank law here is a simple stand-in for the real guidance.', SRC_A11),
@@ -163,7 +170,9 @@ export function apolloMetrics(sim) {
   const splash = sim.events.find((e) => e.kind === 'LANDED' && ei && e.t > ei.t);
   let entryPeakG = null;
   if (ei) { const tel = sim.telemetry, tt = tel.column('t'), gg = tel.column('gload'); entryPeakG = 0; for (let i = 0; i < tel.count; i++) if (tt[i] >= ei.t && gg[i] > entryPeakG) entryPeakG = gg[i]; }
-  return { status: sim.result?.status, message: sim.result?.message, entryToSplash: splash && ei ? splash.t - ei.t : null, entryPeakG, tliT: tli?.t ?? null, loiT: loi?.t ?? null, loiDv: dvOf(loi), landT: land?.t ?? null, dockT: dock?.t ?? null, teiT: tei?.t ?? null, teiDv: dvOf(tei), entryT: ei?.t ?? null };
+  const lonOf = (e) => { const m = /at (-?[\d.]+)°, (-?[\d.]+)°/.exec(e?.message ?? ''); return m ? (Number(m[2]) + 360) % 360 : null; };
+  const launchUtc = (((convertTime(sim.env.epoch, 'TDB', 'UTC') / H + 12) % 24) + 24) % 24;
+  return { status: sim.result?.status, message: sim.result?.message, launchUtc, landLon: lonOf(land), splashLon: lonOf(splash), entryToSplash: splash && ei ? splash.t - ei.t : null, entryPeakG, tliT: tli?.t ?? null, loiT: loi?.t ?? null, loiDv: dvOf(loi), landT: land?.t ?? null, dockT: dock?.t ?? null, teiT: tei?.t ?? null, teiDv: dvOf(tei), entryT: ei?.t ?? null };
 }
 
 // ---- orbit precession from the Earth's equatorial bulge (J2), flown in the main simulator -------------------------------
@@ -199,14 +208,14 @@ export const MISSION_CASES = [
   { id: 'precession', name: 'Orbit drift from the Earth\'s shape (J2)', summary: 'A satellite flown for one day with precise gravity: does its orbit plane turn at the rate a Sun-synchronous orbit needs, and like the space station\'s?', rows: PRECESSION_ROWS, quick: false,
     inputs: ['Earth gravity constant, radius and J2 = 1.08263e-3 (physics/bodies.js).', 'A 700 km orbit at the Sun-synchronous inclination computed from J2, and a 420 km, 51.6 deg station-like orbit.'], model: 'The main simulator with precise gravity on (point mass plus J2), flown for one day in the same code as a launch.' },
   { id: 'msl', name: 'Curiosity lands on Mars (2012)', summary: 'Entry at 5.8 km/s, heat shield, supersonic parachute, rocket descent to the ground, flown in the entry simulator.', rows: MSL_ROWS, quick: true,
-    inputs: ['Entry interface 125 km, 5.8 km/s, flight-path angle -15.5 deg (NASA).', '4.5 m aeroshell, about 3,300 kg entry mass, lift-to-drag 0.24 (published, rounded).', 'ASSUMED: a constant 45 deg bank angle (the real guidance changed the bank during entry).'],
+    inputs: ['Entry state from JPL\'s flight path of the real spacecraft: 126.1 km, 5,844 m/s, -16.1 deg; ground at -4,920 m (Gale crater).', '4.5 m aeroshell, about 3,300 kg entry mass, lift-to-drag 0.24 (published, rounded).', 'ASSUMED: a constant 45 deg bank angle (the real guidance changed the bank during entry).'],
     model: 'Planar lifting entry with a Mars atmosphere, Mach-triggered parachute and throttled descent engines (src/engineering/flight/entry.js). Mars rotation and winds are not included.' },
   { id: 'msl-sim', name: 'Curiosity lands on Mars (2012), main simulator', summary: 'The whole entry, descent and landing in the same simulator as a launch: steered entry, supersonic parachute, heat shield and backshell off, rocket descent, sky-crane touchdown.', rows: MSL_SIM_ROWS, quick: true,
     inputs: ['Entry state from JPL\'s flight path of the real spacecraft (Horizons): 126 km, 5,844 m/s and -16.1 deg relative to the turning planet, at 3.92 S 126.73 E. Ground at -4,920 m.', 'The air of that day: 695 Pa at the ground (Curiosity\'s weather station) and the published temperature profile below 7 km; a typical profile above.', 'Drag coefficient measured in flight by the heat shield\'s pressure ports.', 'Rover 899 kg, EDL system 2,401 kg less 150 kg of balance masses dropped before entry, with 390 kg of propellant, descent stage 829 kg dry, 4.5 m aeroshell with L/D 0.24, eight 3,100 N engines (src/vehicles/msl.js).', 'Triggers: parachute at Mach 1.75, heat shield off at Mach 0.62, backshell at 1.7 km above the ground, sky crane from 20 m at 0.75 m/s.', 'TUNED: the bank angle during range control (62 deg), so that the flight covers the real distance.', 'ASSUMED: heat shield 385 kg, engine Isp 220 s, 15 deg of bank in heading alignment, the air above 10 km.'],
     model: 'Main simulator (6-DOF attitude, Mars rotation about its real spin axis, hydrostatic atmosphere of the landing day, capsule lift steered in the phases of the real entry guidance, parachute, separations, powered-descent guidance). SIMPLIFICATION: one fixed bank angle instead of a computer that keeps correcting it, no divert, and the sky crane is one rigid body flown at a constant 0.75 m/s for the last 20 m.' },
   { id: 'apollo11', name: 'Apollo 11 (1969), the whole mission', summary: 'Launch, Earth orbit, three days to the Moon, landing, rendezvous and the trip home, flown in the main simulator.', rows: APOLLO_ROWS, quick: false,
-    inputs: ['Saturn V, CSM and LM masses and engines (src/vehicles/apollo.js).', 'Launch time and TLI start from the stored plan (data/apollo-plans.js).', 'The planned trip home: 59.9 h (Apollo 11: TEI 135:24 to entry 195:03).'],
-    model: 'Full 6-DOF-attitude point-mass flight with patched conics (Earth, then Moon), real burns and onboard course corrections. Takes about a minute.' },
+    inputs: ['Saturn V, CSM and LM masses and engines (src/vehicles/apollo.js).', 'The real launch day, launch heading and trip times (data/apollo-plans.js); the time of day and the burn times are found by the planner.', 'The planned trip home: 59.6 h (Apollo 11: TEI 135:24 to entry 195:03).'],
+    model: 'Full 6-DOF-attitude point-mass flight with the Earth, the Moon and the Sun pulling together (JPL positions of July 1969), real burns and onboard course corrections. Takes about a minute.' },
 ];
 
 function compare(C, m) {
@@ -231,13 +240,15 @@ export async function runMissionCase(id, opts = {}) {
   if (!C) throw new Error(`Unknown mission case ${id}`);
   let metrics;
   if (id === 'orbits') metrics = runOrbits();
-  else if (id === 'msl') metrics = runMsl();
-  else if (id === 'msl-sim') metrics = await runMslSim();
+  else if (id === 'msl') metrics = runMsl(opts);
+  else if (id === 'msl-sim') metrics = await runMslSim(opts);
   else if (id === 'precession') metrics = await runPrecession();
   else {
     const A = await apolloModules();
     const v = A.buildApolloStack();
-    const sim = new Simulation({ vehicle: v, mission: A.apolloMissionFromPlan(v, A.APOLLO_PLANS.default) });
+    const mission = A.apolloMissionFromPlan(v, A.APOLLO_PLANS.default);
+    opts.prepare?.(v, mission);
+    const sim = new Simulation({ vehicle: v, mission, settings: { thirdBody: true, j2: true } });   // 3.0: the Earth, the Moon and the Sun pull together
     const sync = opts.sync ?? (typeof window === 'undefined');
     while (!sim.finished && sim.t < 14 * DAY) {
       if (sync) sim.run({ untilT: sim.t + H, budgetMs: 120000 });

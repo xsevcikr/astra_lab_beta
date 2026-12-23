@@ -2,7 +2,8 @@
 // correction costs, and which launch time and burn point send a parked ship to the Moon.
 // Model: two-body Kepler arcs (Earth, then Moon after the sphere-of-influence crossing) with the SAME ephemeris and the SAME
 // sphere-of-influence radius that the flight simulator uses. It is the planner's estimate; the simulator integrates the real flight.
-import { getBody, bodyStateRelParent, convertFrame } from './bodies.js';
+import { getBody, bodyStateRelParent, convertFrame, turnWithBody } from './bodies.js';
+import { thirdBodies, thirdBodyAccel } from './gravity.js';
 import { propagateKepler, elementsFromState } from './orbital.js';
 import { add, sub, scale, dot, cross, len, norm } from './vec.js';
 
@@ -69,10 +70,46 @@ export function moonOrbit(rM, vM) {
  * `extra` carries the crossing data for callers that want it.
  */
 export function perilune(r, v, t0, opts) {
+  if (opts?.nbody) return periluneNbody(r, v, t0);
   const e = soiEntry(r, v, t0, opts);
   if (!e) return null;
   const o = moonOrbit(e.rM, e.vM);
   return { altitude: o.rp - MOON().radius, entry: e, orbit: o };
+}
+
+// ---- the same prediction with every pull at once (3.0) ----
+// Patched conics feel one body at a time. nbody: true integrates the free path under the Earth, the Moon and the Sun together (Runge-Kutta 4, steps
+// shortened near the bodies), which is what the simulator flies with settings.thirdBody on.
+function nbodyRun(r, v, t0, { maxSpan, stop }) {
+  const mu = EARTH().mu, a3 = [0, 0, 0];
+  const acc = (rr, bodies) => { const k = -mu / len(rr) ** 3; a3[0] = k * rr[0]; a3[1] = k * rr[1]; a3[2] = k * rr[2]; thirdBodyAccel(bodies, rr[0], rr[1], rr[2], a3); return [...a3]; };
+  let t = 0, last = null;
+  while (t < maxSpan) {
+    const B0 = thirdBodies('earth', t0 + t), dM = len(sub(r, B0[0].r)), dE = len(r);
+    const h = Math.min(1800, 0.02 * Math.min(Math.sqrt(dE ** 3 / mu), Math.sqrt(dM ** 3 / MOON().mu)) * 2 * Math.PI);   // a fraction of the local orbital period
+    const Bh = thirdBodies('earth', t0 + t + h / 2), B1 = thirdBodies('earth', t0 + t + h);
+    const k1 = acc(r, B0), r2 = add(r, scale(v, h / 2)), v2 = add(v, scale(k1, h / 2)), k2 = acc(r2, Bh), r3 = add(r, scale(v2, h / 2)), v3 = add(v, scale(k2, h / 2)), k3 = acc(r3, Bh), r4 = add(r, scale(v3, h)), v4 = add(v, scale(k3, h)), k4 = acc(r4, B1);
+    r = r.map((x, i) => x + (h / 6) * (v[i] + 2 * v2[i] + 2 * v3[i] + v4[i])); v = v.map((x, i) => x + (h / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i])); t += h;
+    const x = stop(r, v, t0 + t, last); if (x) return { ...x, dt: t };
+    last = { r, v, t: t0 + t };
+  }
+  return null;
+}
+function periluneNbody(r, v, t0) {
+  const soi = MOON().soi; let entry = null;
+  const e = nbodyRun(r, v, t0, { maxSpan: 8 * DAY, stop: (rr, vv, t) => {
+    const m = moonState(t), dr = sub(rr, m.r), dv = sub(vv, m.v), d = len(dr);
+    if (d < soi && !entry) entry = { t, dt: t - t0 };
+    return entry && (dot(dr, dv) >= 0 || d < 1.2 * MOON().radius) ? { rM: convertFrame('earth', 'moon', dr), vM: convertFrame('earth', 'moon', dv) } : null;
+  } });
+  if (!e) return null;
+  const o = moonOrbit(e.rM, e.vM);
+  return { altitude: o.rp - MOON().radius, entry, orbit: o };
+}
+/** Perigee altitude [m] of a free path home from (r, v) at t0, with every pull at once. */
+function perigeeNbody(r, v, t0) {
+  const e = nbodyRun(r, v, t0, { maxSpan: 8 * DAY, stop: (rr, vv) => (len(rr) < 3 * EARTH().radius || (dot(rr, vv) > 0 && len(rr) < 2e8) ? { rr, vv } : null) });
+  return e ? elementsFromState(EARTH().mu, e.rr, e.vv).rp - EARTH().radius : null;
 }
 
 /**
@@ -80,11 +117,11 @@ export function perilune(r, v, t0, opts) {
  * at `targetAltitude`. Newton iteration with a finite-difference Jacobian and a minimum-norm step (one constraint, three unknowns).
  * Returns {dv: [x,y,z], dvMag, predicted: {altitude, tEntry}, iterations} or null if no solution within 20 iterations.
  */
-export function solveCourseCorrection(r, v, t0, targetAltitude, { maxIter = 24, tolerance = 500, inclination = null, inclTolerance = 0.3 } = {}) {
+export function solveCourseCorrection(r, v, t0, targetAltitude, { maxIter = 24, tolerance = 500, inclination = null, inclTolerance = 0.3, nbody = false } = {}) {
   // unknowns: the three components of dv. Constraints: perilune altitude (and, when asked, the inclination of the lunar orbit to the lunar equator).
   const TO_DEG = 180 / Math.PI;
   const f = (d) => {
-    const p = perilune(r, add(v, d), t0, { step: 2400 });
+    const p = perilune(r, add(v, d), t0, { step: 2400, nbody });
     if (!p) return null;
     return inclination == null ? [p.altitude - targetAltitude] : [p.altitude - targetAltitude, (p.orbit.incl * TO_DEG - inclination) * 1000];   // inclination residual in milli-degrees
   };
@@ -121,12 +158,12 @@ export function solveCourseCorrection(r, v, t0, targetAltitude, { maxIter = 24, 
     dv = trial; fx = ft;
   }
   if (Math.abs(fx[0]) >= tolerance * 4 || (fx.length > 1 && Math.abs(fx[1]) >= inclTolerance * 4000)) return null;
-  const p = perilune(r, add(v, dv), t0, { step: 600 });
+  const p = perilune(r, add(v, dv), t0, { step: 600, nbody });
   return { dv, dvMag: len(dv), predicted: { altitude: p?.altitude ?? NaN, tEntry: p?.entry.t ?? NaN, inclination: p ? p.orbit.incl * TO_DEG : NaN }, residual: fx[0] };
 }
 
 /** Burn-point state for an impulsive prograde burn of magnitude s [m/s]. */
-const burnVelocity = (v, s) => add(v, scale(norm(v), s));
+export const burnVelocity = (v, s) => add(v, scale(norm(v), s));
 /** Prograde delta-v at (r, v) that gives an orbit with apoapsis radius ra. */
 export function dvToApoapsis(r, v, ra) {
   const mu = EARTH().mu;
@@ -145,14 +182,13 @@ export function dvToApoapsis(r, v, ra) {
  * The ascent trajectory only turns with the Earth, so a different launch epoch rotates the parking state about the Earth's axis.
  * Returns the candidate with the smallest distance to the Moon: {epoch, tBurn (flight time of the burn centre), dv, apogeeRadius, missKm, ...}
  */
-export function planTransLunar(park, { days = 29, coastMin = 600, coastMax = null, burnDuration = 0, raFactor = 1.0, orbits = 1.2, aimAltitude = 110e3, fast = false } = {}) {
-  const E = EARTH(), omega = E.omega, mu = E.mu;
+export function planTransLunar(park, { days = 29, coastMin = 600, coastMax = null, burnDuration = 0, raFactor = 1.0, orbits = 1.2, aimAltitude = 110e3, fast = false, startEpoch = 0, dayGap = 0.75 } = {}) {
+  const E = EARTH(), mu = E.mu;
   const period = 2 * Math.PI * Math.sqrt((len(park.r) ** 3) / mu);
   const cand = [];
   const timeToApo = (el) => el.tApo;
   const geometry = (epoch, tau) => {
-    const phi = omega * epoch;
-    const r0 = rotateZ(park.r, phi), v0 = rotateZ(park.v, phi);
+    const r0 = turnWithBody('earth', park.r, 0, epoch), v0 = turnWithBody('earth', park.v, 0, epoch);
     const s0 = propagateKepler(mu, r0, v0, tau);
     const tAbs = epoch + park.t + tau;
     let ra = len(moonState(tAbs + 4 * DAY).r) * raFactor, dv = 0, v1 = null, el = null;
@@ -181,7 +217,7 @@ export function planTransLunar(park, { days = 29, coastMin = 600, coastMax = nul
   };
   // coarse scan: launch epoch in 2-hour steps, burn point in 5-minute steps (cheap measure), keep the best few per launch day
   const coarse = [];
-  for (let e = 0; e <= days * DAY; e += 7200) {
+  for (let e = startEpoch; e <= startEpoch + days * DAY; e += 7200) {
     let bestTau = null, bestM = Infinity;
     for (let tau = coastMin; tau <= (coastMax ?? coastMin + orbits * period); tau += 300) {
       const m = apogeeMiss(e, tau);
@@ -195,14 +231,14 @@ export function planTransLunar(park, { days = 29, coastMin = 600, coastMax = nul
   const seen = [];
   for (const c0 of coarse) {
     if (refined.length >= 5) break;
-    if (seen.some((s) => Math.abs(s - c0.epoch) < 0.75 * DAY)) continue;
+    if (seen.some((s) => Math.abs(s - c0.epoch) < dayGap * DAY)) continue;
     seen.push(c0.epoch);
     let best = tryOne(c0.epoch, c0.tau), de = 3600, dt = 150;
     for (let it = 0; it < 40 && (de > 1 || dt > 0.5); it++) {
       let moved = false;
       for (const [ee, tt] of [[de, 0], [-de, 0], [0, dt], [0, -dt]]) {
         const tau = best.tau + tt; if (tau < coastMin || (coastMax != null && tau > coastMax)) continue;
-        const x = tryOne(Math.max(best.epoch + ee, 0), tau);
+        const x = tryOne(Math.max(best.epoch + ee, startEpoch), tau);
         if (x.miss < best.miss) { best = x; moved = true; }
       }
       if (!moved) { de /= 2; dt /= 2; }
@@ -273,9 +309,9 @@ export function planTransEarth(r0, v0, tAbs0, { span = 7000, step = 30, dvMin = 
  * Smallest course correction (Earth frame, applied now) that gives the free trajectory (r, v) a perigee at `targetAltitude` above the Earth.
  * Returns {dv: [x,y,z], dvMag, predicted: {altitude}} or null.
  */
-export function solveReturnCorrection(r, v, targetAltitude, { maxIter = 25, tolerance = 500 } = {}) {
+export function solveReturnCorrection(r, v, targetAltitude, { maxIter = 25, tolerance = 500, nbodyAt = null } = {}) {
   const E = EARTH();
-  const f = (d) => { const el = elementsFromState(E.mu, r, add(v, d)); return el.rp - E.radius - targetAltitude; };
+  const f = (d) => { if (nbodyAt != null) { const h = perigeeNbody(r, add(v, d), nbodyAt); return h == null ? 1e8 : h - targetAltitude; } const el = elementsFromState(E.mu, r, add(v, d)); return el.rp - E.radius - targetAltitude; };
   let dv = [0, 0, 0], fx = f(dv);
   for (let it = 0; it < maxIter && Math.abs(fx) >= tolerance; it++) {
     const h = 0.05, g = [0, 0, 0];

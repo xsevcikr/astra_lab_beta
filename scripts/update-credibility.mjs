@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
-import { dispersionStudy, buildReport, VEHICLE_IDS, ROLES, LEVELS, SIM_DISPERSIONS, fmtRel } from '../src/core/credibility.js';
+import { dispersionStudy, missionDraw, MISSION_DISPERSED, buildReport, VEHICLE_IDS, ROLES, LEVELS, SIM_DISPERSIONS, fmtRel } from '../src/core/credibility.js';
 import { getValidationVehicle, VALIDATION_VEHICLES } from '../src/core/validation.js';
 import { MISSION_CASES, runMissionCase } from '../src/core/mission-validation.js';
 
@@ -34,24 +34,29 @@ async function runCase(C) {
   const r = await runMissionCase(C.id, { sync: true });
   return { C: { id: C.id, name: C.name }, rows: r.rows.map(({ id, label, metric, value, unit, tol, kind, source, url, note, sim, err, status }) => ({ id, label, metric, value, unit, tol, kind, group: 'mission', source, url, note, sim: sim == null ? null : +sim.toPrecision(8), err, status })) };
 }
-if (process.env.CREDIBILITY_ITEM) {   // child process: one item, result as JSON on stdout
-  const id = process.env.CREDIBILITY_ITEM, C = MISSION_CASES.find((c) => c.id === id);
-  const out = JSON.stringify(C ? await runCase(C) : await runStudy(id));
+if (process.env.CREDIBILITY_ITEM) {   // child process: one item (or one dispersed flight of a mission case, 'apollo11#3'), result as JSON on stdout
+  const [id, draw] = process.env.CREDIBILITY_ITEM.split('#'), C = MISSION_CASES.find((c) => c.id === id);
+  const out = JSON.stringify(draw ? await missionDraw(id, Number(draw), { seed: SEED, sync: true }) : C ? await runCase(C) : await runStudy(id));
   await new Promise((done) => process.stdout.write(out, done));
   process.exit(0);
 }
 const items = [...VEHICLE_IDS, ...MISSION_CASES.map((c) => c.id)].filter((id) => !only.length || only.includes(id)), results = {};
-const queue = [...items].sort((a, b) => (b === 'apollo11') - (a === 'apollo11'));   // the longest first
+const nDraws = (id) => Math.round(N * (MISSION_DISPERSED[id] ?? 0));
+const queue = items.flatMap((id) => [id, ...Array.from({ length: nDraws(id) }, (_, i) => `${id}#${i}`)]).sort((a, b) => b.startsWith('apollo11') - a.startsWith('apollo11'));   // the longest first
 await Promise.all(Array.from({ length: Math.min(os.availableParallelism(), 8) }, async () => {
   for (let id; (id = queue.shift());) {
     const t = Date.now();
     const r = results[id] = JSON.parse(await new Promise((ok, no) => execFile(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, CREDIBILITY_ITEM: id }, maxBuffer: 1 << 28 }, (e, so) => (e ? no(e) : ok(so)))));
     const took = `(${((Date.now() - t) / 1000).toFixed(0)} s)`;
-    if (r.runs) console.log(`${id.padEnd(14)} nominal ${r.nominal.ok ? 'OK  ' : 'FAIL'}  dispersed ${r.runs.filter((x) => x.ok).length}/${r.runs.length} ok  ${took}`);
+    if (id.includes('#')) console.log(`${id}  ${took}`);
+    else if (r.runs) console.log(`${id.padEnd(14)} nominal ${r.nominal.ok ? 'OK  ' : 'FAIL'}  dispersed ${r.runs.filter((x) => x.ok).length}/${r.runs.length} ok  ${took}`);
     else { const g = r.rows.filter((x) => x.kind === 'graded'); console.log(`${id.padEnd(14)} ${g.filter((x) => x.status === 'pass').length}/${g.length} in band  ${took}`); }
   }
 }));
-const studies = VEHICLE_IDS.filter((id) => results[id]).map((id) => results[id]), missions = MISSION_CASES.filter((c) => results[c.id]).map((c) => results[c.id]);
+const studies = VEHICLE_IDS.filter((id) => results[id]).map((id) => results[id]), missions = MISSION_CASES.filter((c) => results[c.id]).map((c) => {
+  const rows = results[c.id].rows, keys = [...new Set(rows.map((r) => r.metric))], runs = Array.from({ length: nDraws(c.id) }, (_, i) => results[`${c.id}#${i}`]);
+  return { ...results[c.id], ...(runs.length && { runs: runs.map((m) => Object.fromEntries(keys.map((k) => [k, m[k] == null ? null : +m[k].toPrecision(7)]))) }) };
+});
 
 // evidence for the verification / management factors
 const testDir = path.join(root, 'tests');
@@ -101,7 +106,8 @@ L.push('');
 for (const c of rep.cases) {
   L.push(`## ${c.name}`, '');
   if (c.kind === 'vehicle') L.push(`Nominal flight: **${c.outcome.ok ? 'success' : `FAILED (${c.outcome.reason})`}**. Dispersed: ${c.dispersed.ok} of ${c.dispersed.n} succeed (95 % interval ${Math.round(c.dispersed.ci[0] * 100)}–${Math.round(c.dispersed.ci[1] * 100)} %)${c.suborbital ? '' : `; ${c.dispersed.inOrbit} of ${c.dispersed.n} at least get into orbit`}.`, '');
-  else L.push('The simulator side of this case has no error bar (it is not flown with dispersed inputs), so z uses the published error bar only.', '');
+  else if (c.nDispersed) L.push(`Simulator error bars from ${c.nDispersed} dispersed flights.`, '');
+  else L.push('Textbook inputs, no dispersed flights: z uses the published error bar only.', '');
   L.push('| Row | Role | Published | Simulator | Error | z | Verdict |', '|---|---|---|---|---|---|---|');
   for (const r of c.rows) {
     const sim = r.binary ? `${r.sim == null ? '–' : r.sim ? 'yes' : 'no'} (p = ${r.p == null ? '–' : r.p.toFixed(2)})` : pm(r.sim, r.sigmaSim, r.unit);

@@ -21,6 +21,7 @@
 import { Simulation } from '../../physics/simulation.js';
 import { buildFlight, measure, compareRows, getValidationVehicle, VALIDATION_VEHICLES } from './validation.js';
 import { makeRng, normal } from './montecarlo.js';
+import { runMissionCase } from './mission-validation.js';
 import { yieldToLoop } from './runner.js';
 import { VEHICLE_ROWS, MISSION_ROWS, ROLES, SIM_DISPERSIONS } from '../../data/validation-uncertainty.js';
 
@@ -96,6 +97,7 @@ export function disperse(vehicle, mission, rng) {
       for (const k of ['thrustVac', 'thrustSl', 'thrustSL']) if (typeof c[k] === 'number') c[k] *= ft;
       for (const k of ['ispVac', 'ispSl']) if (typeof c[k] === 'number') c[k] *= fi;
     }
+    if (c.kind === 'heat_shield' && c.liftToDrag > 0) { const fl = 1 + sig.lift * normal(rng); c.liftToDrag *= fl; if (c.ldTable) c.ldTable = c.ldTable.map(([m, x]) => [m, x * fl]); }
     if (typeof c.propellantMass === 'number' && c.propellantMass > 0) c.propellantMass *= 1 + sig.prop * groupDraw(`prop:${c.group}`);
     if (typeof c.mass === 'number' && c.mass > 1) c.mass *= 1 + sig.dry * normal(rng);
   }
@@ -145,6 +147,26 @@ export async function dispersionStudy(id, opts = {}) {
   return { id, n: runs.length, seed, nominal, runs };
 }
 
+/** Mission cases whose inputs have errors worth spreading (the others are textbook numbers), and how many dispersed flights each gets. */
+export const MISSION_DISPERSED = { msl: 1, 'msl-sim': 1, apollo11: 1 / 3 };
+/** The nominal mission case plus dispersed flights of it (same input errors as the rockets): the runMissionCase() result with runs: [{metric: value}]. */
+export async function missionStudy(id, opts = {}) {
+  const result = await runMissionCase(id, opts), n = Math.round((opts.n ?? 24) * (MISSION_DISPERSED[id] ?? 0)), runs = [];
+  for (let i = 0; i < n; i++) {
+    if (opts.shouldStop?.()) break;
+    runs.push(await missionDraw(id, i, opts));
+    opts.onProgress?.({ i: i + 1, n });
+  }
+  return { ...result, runs };
+}
+/** One dispersed flight (draw i) of a mission case. */
+export async function missionDraw(id, i, opts = {}) {
+  const rng = makeRng((opts.seed ?? 1) * 1000 + i + 1), sig = Object.fromEntries(SIM_DISPERSIONS.map((d) => [d.id, d.sigma]));
+  const o = id === 'msl' ? { entryDispersion: { densityScale: 1 + sig.density * normal(rng), ldScale: 1 + sig.lift * normal(rng), massScale: 1 + sig.dry * normal(rng) } } : { prepare: (v, m) => disperse(v, m, rng) };
+  const m = (await runMissionCase(id, { ...opts, onProgress: undefined, ...o })).metrics;
+  return Object.fromEntries(Object.entries(m).filter(([, x]) => typeof x === 'number'));
+}
+
 // ---- assessment of one vehicle / one mission ---------------------------------------------------------------------------------------------
 
 function rowOut(r, u, sim, sigmaSim, extra = {}) {
@@ -180,12 +202,16 @@ export function assessVehicle(study) {
   };
 }
 
-/** Rows with error bars for one real-mission case (src/core/mission-validation.js result). No dispersions: the simulator side has no error bar. */
+/** Rows with error bars for one real-mission case. The simulator side has an error bar when the case came with dispersed runs (missionStudy). */
 export function assessMission(caseResult) {
   const C = caseResult.C, table = MISSION_ROWS[C.id] ?? {};
-  const rows = caseResult.rows.map((r) => rowOut(r, table[r.id], r.sim, null));
+  const runs = caseResult.runs ?? [];
+  const rows = caseResult.rows.map((r) => {
+    const ms = runs.length ? meanStd(runs.map((x) => x[r.metric])) : { n: 0 };
+    return rowOut(r, table[r.id], r.sim, ms.n >= 3 ? ms.std : null, ms.n >= 3 ? { simMean: ms.mean, nRuns: ms.n } : {});
+  });
   const bad = rows.filter((r) => r.kind === 'graded' && r.bandStatus === 'fail').length;
-  return { id: C.id, name: C.name, kind: 'mission', outcome: { ok: bad === 0 && rows.every((r) => r.sim != null || r.kind === 'context'), reason: bad ? `${bad} row(s) outside the band` : '' }, dispersed: null, rows };
+  return { id: C.id, name: C.name, kind: 'mission', outcome: { ok: bad === 0 && rows.every((r) => r.sim != null || r.kind === 'context'), reason: bad ? `${bad} row(s) outside the band` : '' }, dispersed: null, nDispersed: runs.length, rows };
 }
 
 // ---- headline and credibility scores ---------------------------------------------------------------------------------------------------

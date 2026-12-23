@@ -12,7 +12,7 @@ import { moonMissionFromPlan, planMoonMission } from '../src/missions/moon.js';
 import { MOON_PLANS } from '../data/moon-plans.js';
 import { rotateZ, moonState, soiEntry, solveCourseCorrection, perilune, planTransLunar } from '../physics/lunar-transfer.js';
 import { circularOrbitState } from '../physics/orbital.js';
-import { getBody } from '../physics/bodies.js';
+import { getBody, turnWithBody } from '../physics/bodies.js';
 import { len, add } from '../physics/vec.js';
 import { modifyComponent } from '../src/vehicles/vehicle.js';
 
@@ -42,7 +42,7 @@ test('course correction: the solver moves a trajectory to the requested perilune
   const park = circularOrbitState(E.mu, E.radius + 185e3, 28.5 * Math.PI / 180, 0, 0);
   const plan = planTransLunar({ r: park.r, v: park.v, t: 0 }, { days: 6 });
   // state at the burn, burn it, add a 15 m/s error, coast one hour and correct
-  const phi = E.omega * plan.epoch, r0 = rotateZ(park.r, phi), v0 = rotateZ(park.v, phi);
+  const r0 = turnWithBody('earth', park.r, 0, plan.epoch), v0 = turnWithBody('earth', park.v, 0, plan.epoch);
   assert.ok(len(r0) > 0 && len(v0) > 0);
   const pl = perilune(plan.rBurn, add(plan.vBurn, [0, 0, 0]), plan.epoch + plan.tau);
   assert.ok(pl === null || Number.isFinite(pl.altitude));

@@ -406,4 +406,4 @@ function landing(g, c, fr) {
   return { dir, throttle, ignite: g.phase !== 'coast', info: { phase: g.phase, vTarget, vUp, h, Tgo: m.Tgo, range: m.rangePlanned } };
 }
 /** Inertial velocity of the co-rotating surface at position rT (used as the velocity target). */
-function corotationApprox(c, rT) { return [-c.omega * rT[1], c.omega * rT[0], 0]; }
+function corotationApprox(c, rT) { return c.spin ? cross(c.spin, rT) : [-c.omega * rT[1], c.omega * rT[0], 0]; }

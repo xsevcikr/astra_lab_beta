@@ -6,7 +6,7 @@
 import { G0, SIGMA } from './constants.js';
 import { add, sub, scale, dot, cross, len, norm, clamp, qMul, qConj, qNormalize, qRotate, qFromXAxis, qFromTwoVectors, qFromAxisAngle, angleBetween, madd } from './vec.js';
 import { rk4Step, makeRk4Work, dp45Step, dp45Factor, makeDp45Work } from './integrator.js';
-import { getBody, bodyStateRelParent, bodyStateAbs, fromRoot, toRoot, convertFrame, rotationAngle, surfacePointInertial, corotationVelocity, latLonFromInertial, localFrame, sunDirection, solarFlux, listBodies, msisAtPosition } from './bodies.js';
+import { getBody, bodyStateRelParent, bodyStateAbs, fromRoot, toRoot, convertFrame, rotationAngle, surfacePointInertial, corotationVelocity, spinVector, latLonFromInertial, localFrame, sunDirection, solarFlux, listBodies, msisAtPosition } from './bodies.js';
 import { Atmosphere, resolveSpaceWeather, blendAtm, MSIS_TOP, PROFILE_BLEND } from './atmosphere.js';
 import { elementsFromState, circularOrbitState, circularSpeed } from './orbital.js';
 import { ispAtPressure } from './propulsion.js';
@@ -138,7 +138,7 @@ export class Simulation {
       this.pad = { lat, lon };
       this.terrainDatum = terrainHeight(b.id, lat, lon, this.env.terrainSeed);
       r = surfacePointInertial(b.id, lat, lon, epoch, b.radius + (ini.altitude ?? 0));
-      v = corotationVelocity(b.id, r);
+      v = corotationVelocity(b.id, r, epoch);
       this.onGround = true;
       if (ini.type === 'surface') { this.landed = true; this.landedSafe = true; }
     } else if (ini.type === 'orbit') {
@@ -157,7 +157,7 @@ export class Simulation {
       this.terrainDatum = terrainHeight(b.id, lat, lon, this.env.terrainSeed);
       r = surfacePointInertial(b.id, lat, lon, epoch, b.radius + (ini.altitude ?? 1000));
       const fr = localFrame(r);
-      v = add(corotationVelocity(b.id, r), add(scale(fr.up, ini.vUp ?? 0), add(scale(fr.east, ini.vEast ?? 0), scale(fr.north, ini.vNorth ?? 0))));
+      v = add(corotationVelocity(b.id, r, epoch), add(scale(fr.up, ini.vUp ?? 0), add(scale(fr.east, ini.vEast ?? 0), scale(fr.north, ini.vNorth ?? 0))));
       this.pad = { lat, lon };
     } else if (ini.type === 'state') {
       r = [...ini.r]; v = [...ini.v];
@@ -191,6 +191,7 @@ export class Simulation {
   warn(code, message, data = {}) { this.warnings.push({ t: this.t, code, message, data }); }
   onSeparation(group, spec = null, opts = {}) {
     const entry = { t: this.t, group };
+    opts = { ...opts, epoch: this.env.epoch };
     if (spec && this._msis && this.primary.id === 'earth') opts = { ...opts, atm: { model: 'msis', epoch: this.env.epoch, ...this._msis } };
     if (spec) {
       // the jettisoned hardware keeps flying: remember its state so that it can be propagated and drawn (physics/debris.js)
@@ -372,8 +373,8 @@ export class Simulation {
     let rho = 0, aSound = 300, pAmb = 0, Tamb = 0;
     if (this._msis && P.id === 'earth') { const a = this._msisAt(rx, ry, rz, alt, this.t + tau); if (a) { rho = a.rho; aSound = a.a; pAmb = a.p; Tamb = a.T; } }
     else if (atmM.hasAtmosphere && alt < atmM.dragHeight) { const a = atmM.query(alt); rho = a.rho; aSound = a.a; pAmb = a.p; Tamb = a.T; }
-    const om = P.omega;
-    let vax = y[3] + om * ry, vay = y[4] - om * rx, vaz = y[5];
+    const W = this._spin ??= spinVector(P.id, this.env.epoch + this.t);   // the air turns with the planet about its true axis
+    let vax = y[3] - W[1] * rz + W[2] * ry, vay = y[4] - W[2] * rx + W[0] * rz, vaz = y[5] - W[0] * ry + W[1] * rx;
     if (rho > 0) {
       if (this._densityScale !== 1) { rho *= this._densityScale; pAmb *= this._densityScale; }
       if (this._wind) { const wv = this._windAt(rx, ry, rz, rm, alt); vax -= wv[0]; vay -= wv[1]; vaz -= wv[2]; }   // air-relative velocity: the vehicle is pushed by the wind
@@ -876,7 +877,7 @@ export class Simulation {
     const P = this.primary;
     const q = [y[6], y[7], y[8], y[9]];
     const fr = localFrame(r);
-    const vAir = sub(v, [-P.omega * y[1], P.omega * y[0], 0]);
+    const W = this._spin = spinVector(P.id, this.env.epoch + this.t), vAir = sub(v, cross(W, r));
     const info = this.now;
     // guidance that names an engine group (the lunar module's descent stage) sees only that group's thrust and throttle limit
     const gGroup = this.guidance.params?.group ?? null;
@@ -884,7 +885,7 @@ export class Simulation {
     const thrustMax = gEngines.reduce((s, e) => s + (e.failed || e.state === 'spent' ? 0 : e.comp.thrustVac * (e.comp.count ?? 1) * (e.derate ?? 1)), 0);
     const gctx = {
       t: this.t, r, v, vAir, vRel: vAir, alt: info.alt ?? 0, radarAlt: info.radarAlt ?? info.alt ?? 0, qdyn: info.q ?? 0, radius: P.radius, mu: P.mu, mass: fv.mass,
-      dirBody: qRotate(q, [1, 0, 0]), sunDir: this._sunDir ?? [1, 0, 0], earthDir: this._earthDir ?? null, thrustMax, gLocal: P.mu / (len(r) ** 2), omega: P.omega,
+      dirBody: qRotate(q, [1, 0, 0]), sunDir: this._sunDir ?? [1, 0, 0], earthDir: this._earthDir ?? null, thrustMax, gLocal: P.mu / (len(r) ** 2), omega: P.omega, spin: W,
       surfacePoint: (lat, lon, tt, hh) => surfacePointInertial(P.id, lat, lon, this.env.epoch + tt, P.radius + hh),
       latLon: (rr, tt) => latLonFromInertial(P.id, rr, this.env.epoch + tt), terrainAt: (lat, lon) => this._terrainAlt(lat, lon),
       target: (this.companion && this.companion.track.body.id === P.id) ? this.companion.track.stateAt(this.t) : null,
@@ -950,7 +951,7 @@ export class Simulation {
         if (dragOn && rr - Pm.radius < (msis ? MSIS_TOP : am.dragHeight)) {
           const rho = (msis ? this._msisAt(yy[0], yy[1], yy[2], rr - Pm.radius, tt)?.rho ?? 0 : am.density(rr - Pm.radius)) * this._densityScale;
           if (rho > 0) {
-            const vx = yy[3] + Pm.omega * yy[1], vy = yy[4] - Pm.omega * yy[0], vz = yy[5], vm = Math.hypot(vx, vy, vz), kd = -0.5 * rho * vm * dragCdA / mAvg;
+            const W = this._spin ??= spinVector(Pm.id, this.env.epoch + this.t), vx = yy[3] - W[1] * yy[2] + W[2] * yy[1], vy = yy[4] - W[2] * yy[0] + W[0] * yy[2], vz = yy[5] - W[0] * yy[1] + W[1] * yy[0], vm = Math.hypot(vx, vy, vz), kd = -0.5 * rho * vm * dragCdA / mAvg;
             dy[3] += kd * vx; dy[4] += kd * vy; dy[5] += kd * vz;
           }
         }
@@ -1050,7 +1051,7 @@ export class Simulation {
       this._forceRecord = true;
     }
     // hold state on surface
-    const v = corotationVelocity(P.id, pos);
+    const v = corotationVelocity(P.id, pos, this.env.epoch + tNew);
     y[0] = pos[0]; y[1] = pos[1]; y[2] = pos[2]; y[3] = v[0]; y[4] = v[1]; y[5] = v[2];
     if (this.rover && this.landed) {
       // body +X follows the terrain normal; rotation about it follows the heading (solar panels and antennas see the real tilt)
@@ -1274,7 +1275,7 @@ export class Simulation {
       for (let i = 0; i < 3; i++) { y[i] = rP[i] + s.r[i]; y[3 + i] = vP[i] + s.v[i]; }
       this._reframeAttitude(P.id, parent.id);
       this.log('SOI', `Left ${P.name} sphere of influence, now in ${parent.name} frame`, { from: P.id, to: parent.id });
-      this.primary = parent; this._forceRecord = true; this.limitsDirty = true;
+      this.primary = parent; this._spin = null; this._forceRecord = true; this.limitsDirty = true;
       this.visited ??= new Set(); this.visited.add(parent.id);
       return;
     }
@@ -1288,7 +1289,7 @@ export class Simulation {
         for (let i = 0; i < 3; i++) { y[i] = rC[i]; y[3 + i] = vC[i]; }
         this._reframeAttitude(P.id, C.id);
         this.log('SOI', `Entered ${C.name} sphere of influence`, { from: P.id, to: C.id });
-        this.primary = C; this._forceRecord = true; this.limitsDirty = true;
+        this.primary = C; this._spin = null; this._forceRecord = true; this.limitsDirty = true;
         this.visited ??= new Set(); this.visited.add(C.id);
         this.closestApproach = { body: C.id, alt: Infinity };
         return;
@@ -1313,7 +1314,7 @@ export class Simulation {
     if (this._radarAlt > 0) return;
     // touchdown
     const up = norm(r);
-    const vRel = sub([y[3], y[4], y[5]], corotationVelocity(P.id, r));
+    const vRel = sub([y[3], y[4], y[5]], corotationVelocity(P.id, r, this.env.epoch + this.t));
     const vUp = dot(vRel, up);
     if (vUp >= 0.05 && !this.landed) { return; }
     this._touchdown(r, up, vRel, ll, th);
@@ -1387,7 +1388,7 @@ export class Simulation {
     const el = elementsFromState(P.mu, r, v);
     const ll = latLonFromInertial(P.id, r, this.env.epoch + this.t);
     const vAir = o.vAir ?? [0, 0, 0];
-    const vRel = sub(v, corotationVelocity(P.id, r));
+    const vRel = sub(v, corotationVelocity(P.id, r, this.env.epoch + this.t));
     const vUp = dot(vRel, up);
     const hSpeed = len(sub(vRel, scale(up, vUp)));
     const mp = fv.mp;
