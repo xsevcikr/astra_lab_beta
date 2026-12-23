@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { Simulation } from '../physics/simulation.js';
 import { validateVehicle } from '../src/vehicles/analysis.js';
 import { buildApolloStack, stackFacts, APOLLO, APOLLO_GROUPS } from '../src/vehicles/apollo.js';
-import { planApolloMission, apolloMissionFromPlan } from '../src/missions/apollo.js';
+import { planApolloMission, APOLLO_11_CALENDAR, apolloMissionFromPlan } from '../src/missions/apollo.js';
 import { APOLLO_PLANS } from '../data/apollo-plans.js';
 import { apolloMetrics, missionRows } from '../src/core/mission-validation.js';
 
@@ -38,7 +38,7 @@ test('stack: Saturn V-style, about 110 m tall, three stages, tower, CSM and a lu
 });
 
 test('plan: the stored plan matches a fresh plan (re-run scripts/update-apollo-plans.mjs when this fails)', { timeout: 120000 }, () => {
-  const p = planApolloMission(buildApolloStack()), s = APOLLO_PLANS.default;
+  const p = planApolloMission(buildApolloStack(), APOLLO_11_CALENDAR), s = APOLLO_PLANS.default;
   assert.ok(Math.abs(p.epoch - s.epoch) < 1 && Math.abs(p.burnStart - s.burnStart) < 1 && Math.abs(p.tofSeconds - s.tofSeconds) < 5, `fresh ${p.epoch}/${p.burnStart} vs stored ${s.epoch}/${s.burnStart}`);
 });
 

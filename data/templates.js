@@ -11,6 +11,8 @@ import { MOON_PLANS } from './moon-plans.js';
 import { buildApolloStack, buildApolloCapsule } from '../src/vehicles/apollo.js';
 import { apolloMissionFromPlan, apolloReturnMission } from '../src/missions/apollo.js';
 import { APOLLO_PLANS } from './apollo-plans.js';
+import { buildMslLander } from '../src/vehicles/msl.js';
+import { marsLandingMission } from '../src/missions/mars.js';
 
 // ------------------------------------------------------------------------------------------------ launchers
 /** Sounding rocket: ONE stage, straight up, no orbit. The mission goal is simply "go above 100 km". */
@@ -62,6 +64,12 @@ function makeApollo() {
 function makeApolloReturn() {
   const vehicle = buildApolloCapsule();
   return { vehicle, mission: apolloReturnMission(vehicle) };
+}
+
+/** Curiosity at Mars (2.9): steered entry, supersonic parachute, heat shield and backshell off, rocket descent, sky-crane touchdown (about 7 simulated minutes). */
+function makeMarsLanding() {
+  const vehicle = buildMslLander();
+  return { vehicle, mission: marsLandingMission(vehicle) };
 }
 
 // ------------------------------------------------------------------------------------------------ spacecraft
@@ -125,6 +133,8 @@ const DEFS = [
     make: makeApollo, claim: { kind: 'splashdown' }, learn: ['engine', 'interstage', 'fairing', 'landing_legs', 'rcs'] },
   { id: 'apollo-return', title: 'Apollo: coming home', emoji: 'earth', blurb: 'The capsule comes home from the Moon: fiery entry, parachutes, splashdown.', type: 'spacecraft', difficulty: 'medium',
     make: makeApolloReturn, noGuide: true, claim: { kind: 'splashdown' }, learn: ['heat_shield', 'parachute', 'rcs'] },
+  { id: 'mars-landing', title: 'Mars landing (Curiosity)', emoji: 'lander', blurb: 'Seven minutes of terror: heat shield, parachute, rockets and the sky crane.', type: 'lander', difficulty: 'hard',
+    make: makeMarsLanding, noGuide: true, claim: { kind: 'landing' }, learn: ['heat_shield', 'parachute', 'engine'] },
   { id: 'moon-rocket-rover', title: 'Moon rocket (rover)', emoji: 'moon', blurb: 'Three stages, a service module and a lander that puts a rover on the Moon.', type: 'rocket', difficulty: 'hard',
     make: () => makeMoonRocket('moon-rocket-rover'), claim: { kind: 'landing' }, learn: ['engine', 'interstage', 'fairing', 'landing_legs', 'rover_chassis'] },
   { id: 'moon-rocket-module', title: 'Moon rocket (lunar module)', emoji: 'moon', blurb: 'Three stages, a service module and a lunar module landing on the Moon, like Apollo.', type: 'rocket', difficulty: 'hard',

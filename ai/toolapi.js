@@ -18,6 +18,7 @@ import { planApolloMission, apolloMissionFromPlan } from '../src/missions/apollo
 import { launchMission, landerMission, roverMission, orbitRaiseMission, probeOperationsMission, setMissionAltitude } from '../src/missions/generator.js';
 import { CATALOG, byCatalogId, makeEngineCluster, makeTank } from '../data/components.js';
 import { LAUNCH_SITES } from '../physics/bodies.js';
+import { srpSettings } from '../physics/gravity.js';
 import { PROPELLANTS } from '../physics/propellants.js';
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -374,7 +375,7 @@ export class ToolAPI {
     const P = this.project;
     const env = { ...P.environment };
     const s = P.settings;
-    return { vehicle: clone(v), mission: clone(m), environment: env, settings: { accuracy: s.accuracy, dt: s.dt, recordMax: s.recordMax, j2: !!s.j2, slosh: !!s.slosh, flex: !!s.flex, coastCap: undefined } };
+    return { vehicle: clone(v), mission: clone(m), environment: env, settings: { accuracy: s.accuracy, dt: s.dt, recordMax: s.recordMax, j2: !!s.j2, slosh: !!s.slosh, flex: !!s.flex, ...srpSettings(s), coastCap: undefined } };
   }
   async flyOnce(v, m, opts = {}) {
     const inp = this.simInputs(v, m);

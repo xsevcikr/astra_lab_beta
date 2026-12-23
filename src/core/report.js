@@ -1,5 +1,7 @@
 // Post-mission engineering report: structured data -> HTML (screen / print), PDF (offline writer) and CSV (telemetry).
-import { debrisReport, runMetrics, timeline, findings, chartSeries, REPORT_CHARTS, CHANNEL_META } from './run-analysis.js';
+import { debrisReport, runMetrics, timeline, findings, chartSeries, REPORT_CHARTS, CHANNEL_META, commWindowsForRun } from './run-analysis.js';
+import { trackFromTelemetry, splitTrack, stationsFor } from './groundtrack.js';
+import { listBodies } from '../../physics/bodies.js';
 import { analyzeVehicle } from '../vehicles/analysis.js';
 import { PdfDoc } from './pdf.js';
 
@@ -32,6 +34,8 @@ export function buildReport(record, tel, { units = 'metric' } = {}) {
     findings: findings(record, tel, m),
     timeline: timeline(record),
     debris: (() => { try { return debrisReport(record); } catch { return []; } })(),
+    groundTrack: groundTrackData(record, tel),
+    commWindows: commWindowsForRun(record, tel),
     failures,
     recommendations: solutions,
     charts: REPORT_CHARTS.map((c) => ({ ...c, ...chartSeries(tel, c.channels) })),
@@ -58,6 +62,23 @@ export function debrisRows(rep) {
   });
 }
 
+/** Ground track of the body flown around at the end of the run, thinned to at most ~1500 points, for the report map. */
+function groundTrackData(record, tel) {
+  if (!tel.count) return null;
+  const bodyId = listBodies()[Math.round(tel.column('primary')[tel.count - 1])]?.id ?? 'earth';
+  const tr = trackFromTelemetry(tel, bodyId), step = Math.max(1, Math.ceil(tr.t.length / 1500)), pts = [];
+  for (let i = 0; i < tr.t.length; i += step) pts.push([tr.lat[i], tr.lon[i]]);
+  if (tr.t.length) pts.push([tr.lat.at(-1), tr.lon.at(-1)]);
+  const env = record.environment ?? {};
+  return { body: bodyId, points: pts, site: (env.body ?? 'earth') === bodyId ? env.site ?? null : null, stations: bodyId === 'earth' ? stationsFor(env) : [] };
+}
+
+/** One text row per communication window: station, start, end, duration, max elevation. */
+export function commWindowRows(wins) {
+  const mmss = (s) => `T+${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+  return (wins ?? []).map((w) => [w.name, mmss(w.start), mmss(w.end), `${fmt(w.duration / 60, 1)} min`, `${fmt(w.maxElev, 0)}°`]);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // HTML
 // ---------------------------------------------------------------------------------------------------------------
@@ -78,6 +99,19 @@ function svgChart(ch, w = 720, h = 200) {
     s += `<polyline fill="none" stroke="${cols[i % 4]}" stroke-width="1.6" points="${pts}"/><text x="${pad.l + 8 + i * 110}" y="14" fill="${cols[i % 4]}" font-size="11">${esc(CHANNEL_META[id]?.label ?? id)}</text>`;
   });
   return s + `<text x="${w - pad.r}" y="14" fill="#8fa3bf" font-size="11" text-anchor="end">${esc(ch.title)} [${esc(ch.unit)}] vs time [s]</text></svg>`;
+}
+
+function svgGroundTrack(gt, w = 720, h = 360) {
+  if (!gt?.points?.length) return '';
+  const X = (lon) => ((lon + 180) / 360) * w, Y = (lat) => ((90 - lat) / 180) * h;
+  let s = `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" class="chart"><rect width="${w}" height="${h}" fill="${gt.body === 'earth' ? '#0e2236' : gt.body === 'mars' ? '#3a2018' : '#2a2c30'}"/>`;
+  for (let lon = -150; lon < 180; lon += 30) s += `<line x1="${X(lon)}" x2="${X(lon)}" y1="0" y2="${h}" stroke="#ffffff22"/>`;
+  for (let lat = -60; lat <= 60; lat += 30) s += `<line x1="0" x2="${w}" y1="${Y(lat)}" y2="${Y(lat)}" stroke="#ffffff22"/>`;
+  for (const st of gt.stations) s += `<rect x="${(X(st.lon) - 2.5).toFixed(1)}" y="${(Y(st.lat) - 2.5).toFixed(1)}" width="5" height="5" fill="${st.id === 'user' ? '#ff7a45' : '#a0c8ff'}"><title>${esc(st.name)}</title></rect>`;
+  for (const seg of splitTrack(gt.points)) s += `<polyline fill="none" stroke="#4cc6ea" stroke-width="1.8" points="${seg.map(([la, lo]) => `${X(lo).toFixed(1)},${Y(la).toFixed(1)}`).join(' ')}"/>`;
+  if (gt.site && Number.isFinite(gt.site.lat)) { const x = X(gt.site.lon), y = Y(gt.site.lat); s += `<polygon points="${x},${y - 6} ${x - 5},${y + 4} ${x + 5},${y + 4}" fill="#fff"/>`; }
+  const [la, lo] = gt.points.at(-1);
+  return s + `<circle cx="${X(lo).toFixed(1)}" cy="${Y(la).toFixed(1)}" r="4" fill="#fff" stroke="#4cc6ea" stroke-width="2"/><text x="8" y="14" fill="#8fa3bf" font-size="11">Ground track (${esc(gt.body)}), latitude / longitude grid every 30°</text></svg>`;
 }
 
 export function reportToHTML(rep) {
@@ -120,7 +154,8 @@ ${f.equation ? `<p><b>Governing equation:</b> ${esc(f.equation.name)}: <code>${e
 <p><b>Consequence:</b> ${esc(f.consequences)}</p>${f.solutions?.length ? `<b>Suggested solutions</b><ul>${f.solutions.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}</div>`).join('') : '<p>No failures were detected.</p>'}
 <h2>7. Recommendations</h2>${rep.recommendations.length ? `<ul>${rep.recommendations.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : '<p>No corrective action is required by this run.</p>'}
 <h2>8. Telemetry charts</h2>${rep.charts.map(svgChart).join('')}
-<h2>9. Data labels and assumptions</h2><p class="muted">Component data sources in this vehicle: ${rep.dataLabels.map(esc).join(', ')}.</p><ul>${rep.assumptions.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>
+${rep.groundTrack?.points?.length ? `<h2>9. Ground track and communication windows</h2>${svgGroundTrack(rep.groundTrack)}<p class="muted">Blue: flown track · white triangle: launch site · squares: ground stations (orange = yours).</p>${rep.commWindows?.length ? `<table><tr><th>Station</th><th>Start</th><th>End</th><th>Duration</th><th>Max elevation</th></tr>${rows(commWindowRows(rep.commWindows).map((r) => r.map(esc)))}</table>` : '<p class="muted">No ground station saw the craft above its minimum elevation.</p>'}` : ''}
+<h2>${rep.groundTrack?.points?.length ? 10 : 9}. Data labels and assumptions</h2><p class="muted">Component data sources in this vehicle: ${rep.dataLabels.map(esc).join(', ')}.</p><ul>${rep.assumptions.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>
 </body></html>`;
 }
 
@@ -228,7 +263,7 @@ export function buildProReport(record, tel, opts = {}) {
   })() : null;
   return {
     ...base, schema: 'astra.report.pro/1', title: `Mission report - ${record.name}`,
-    meta: { version: opts.version ?? 'unknown', date: new Date().toISOString(), runId: record.id, runCreated: record.created, engine: `${record.engine?.name ?? 'astra-physics'} ${record.engine?.version ?? ''}, ${record.engine?.integrator ?? 'RK4'}, ${record.engine?.deterministic ? 'deterministic' : ''}`.trim(), dt: record.settings?.dt, accuracy: record.settings?.accuracy, fingerprint: record.fingerprint?.inputs, resultFingerprint: record.fingerprint?.results, gravity: record.settings?.j2 ? 'point mass + J2 (equatorial bulge)' : 'point mass', weather: record.environment?.wind?.speed ? `wind ${record.environment.wind.speed} m/s from ${record.environment.wind.fromDeg ?? 270} deg, gusts ${Math.round(100 * (record.environment.wind.gustFraction ?? 0.25))} %, seed ${record.environment.wind.seed ?? 1}${record.environment.densityScale && record.environment.densityScale !== 1 ? `, air density ${Math.round(100 * record.environment.densityScale)} %` : ''}` : (record.environment?.densityScale && record.environment.densityScale !== 1 ? `air density ${Math.round(100 * record.environment.densityScale)} %` : 'no wind, standard air density'), seed: opts.mc?.seed ?? opts.trade?.seed ?? null },
+    meta: { version: opts.version ?? 'unknown', date: new Date().toISOString(), runId: record.id, runCreated: record.created, engine: `${record.engine?.name ?? 'astra-physics'} ${record.engine?.version ?? ''}, ${record.engine?.integrator ?? 'RK4'}, ${record.engine?.deterministic ? 'deterministic' : ''}`.trim(), dt: record.settings?.dt, accuracy: record.settings?.accuracy, fingerprint: record.fingerprint?.inputs, resultFingerprint: record.fingerprint?.results, gravity: (record.settings?.j2 ? 'point mass + J2 (equatorial bulge)' : 'point mass') + (record.settings?.srp ? ' + solar radiation pressure' : ''), weather: record.environment?.wind?.speed ? `wind ${record.environment.wind.speed} m/s from ${record.environment.wind.fromDeg ?? 270} deg, gusts ${Math.round(100 * (record.environment.wind.gustFraction ?? 0.25))} %, seed ${record.environment.wind.seed ?? 1}${record.environment.densityScale && record.environment.densityScale !== 1 ? `, air density ${Math.round(100 * record.environment.densityScale)} %` : ''}` : (record.environment?.densityScale && record.environment.densityScale !== 1 ? `air density ${Math.round(100 * record.environment.densityScale)} %` : 'no wind, standard air density'), seed: opts.mc?.seed ?? opts.trade?.seed ?? null },
     cost: (() => { try { return designCost(record.vehicle); } catch { return null; } })(), warningsText: (record.result?.warnings ?? []).slice(0, 8).map((w) => `Warning at T+${fnum(w.t, 0)} s: ${w.message}`), requirements: opts.requirements ?? [], failureAnalysis: opts.failure ?? null, limits: lim, dvBudget, markers: [...markers, ...failMarks], mc, trade: opts.trade ?? null, assumptionGroups: assumptions,
     validation: {
       vehicles: VALIDATION_VEHICLES.map((v) => v.name),

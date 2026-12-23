@@ -760,6 +760,7 @@ export class Renderer {
   /** Redirect drawing into the off-screen target. Returns false (and draws straight to the canvas) when post-processing is off or unsupported. */
   postBegin() {
     this._postActive = false;
+    this.resize();   // before the off-screen target is sized: a first frame drawn at the canvas' default 300 x 150 filled only a corner
     if (!this.q.post || !this.postOn || this.postBroken || !this.postBright || !this.postBlur || !this.postComp) return false;
     const gl = this.gl, w = this.canvas.width, h = this.canvas.height;
     try {

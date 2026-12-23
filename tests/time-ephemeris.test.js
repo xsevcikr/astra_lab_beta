@@ -140,7 +140,9 @@ test('bodies.js uses DE440 by default inside 1950-2100 and Kepler elements outsi
 
 test('Earth rotation in bodies.js is the IAU ERA of UT1: noon sun over Greenwich within the equation of time', () => {
   const t = T.utcToEpoch('2026-11-13T00:00:00Z');
-  assert.ok(Math.abs(rotationAngle('earth', t) - T.earthRotationAngle(t)) < 1e-12);
+  // 3.0: the axes also precess and nutate, so the meridian seen in the J2000 frame differs from the bare ERA by about an arcsecond
+  const d = rotationAngle('earth', t) - T.earthRotationAngle(t);
+  assert.ok(Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) < 1e-5, String(d));
   // on 2026-11-03 the equation of time is +16.4 min, so the Sun crosses Greenwich at about 11:43:35 UTC
   const s = sunDirection('earth', T.utcToEpoch('2026-11-03T11:43:35Z')), th = rotationAngle('earth', T.utcToEpoch('2026-11-03T11:43:35Z'));
   const hourAngle = Math.atan2(s[1], s[0]) - th, ha = ((hourAngle / DEG) % 360 + 540) % 360 - 180;

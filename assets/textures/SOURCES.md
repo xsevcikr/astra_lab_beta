@@ -11,7 +11,7 @@ All maps are equirectangular (longitude -180..180, north at the top) and were re
 | moon-color.jpg | Moon colour | Lunar Reconnaissance Orbiter global mosaic (NASA/GSFC/ASU), as distributed in the examples of the `globe.gl` npm package (MIT) |
 | moon-height.jpg | Moon relief (grey) | `globe.gl` examples (lunar bump map) |
 
-Mars still uses the generated texture. To switch the imagery off: `localStorage.setItem('astra.photoTex', '0')` in the developer console.
+To switch the imagery off: `localStorage.setItem('astra.photoTex', '0')` in the developer console.
 
 ## Added in 2.4
 
@@ -23,3 +23,10 @@ Mars still uses the generated texture. To switch the imagery off: `localStorage.
 | earth-water-2k.png | Ocean mask, 2048 x 1024 | NASA land/ocean data, same package |
 
 The app uses these at "high" and "medium" graphics quality; the older, smaller files stay as the fallback.
+
+## Added in 3.0
+
+| File | What | Origin |
+|---|---|---|
+| mars-color.jpg | Mars colour, 4096 x 2048 | Viking orbiter colour mosaic, 925 m (NASA/JPL/USGS Astrogeology, public domain), `asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/Mars_Viking_ClrMosaic_global_925m.tif`, averaged down |
+| mars-height.png | Mars heights (grey, -8.2 to 21.3 km), 1440 x 720 | Mars Orbiter Laser Altimeter, 463 m elevation model (NASA/GSFC/USGS, public domain), `Mars_MGS_MOLA_DEM_mosaic_global_463m.tif`, same archive, sampled |

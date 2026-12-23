@@ -4,6 +4,7 @@ import { show, showKm, showAlt, showSpeed, state as unitState, detailMode } from
 import { formatSpeed, formatAltitude, formatNumber, snap } from '../../src/core/numfmt.js';
 import { plainSpeed, plainLength } from '../../src/core/plain-metrics.js';
 import { DebrisTrack } from '../../physics/debris.js';
+import { BoosterTrack } from '../../physics/booster-recovery.js';
 
 /** Groups that have been removed from the vehicle at time t, from the recorded separations. */
 export function removedAt(vehicle, separations, t) {
@@ -74,7 +75,7 @@ export class DebrisSet {
     for (const sp of separations ?? []) {
       if (!sp.debris) continue;
       const key = `${sp.debris.id}@${sp.debris.t0}`;
-      if (!this.tracks.has(key)) this.tracks.set(key, new DebrisTrack(sp.debris));
+      if (!this.tracks.has(key)) this.tracks.set(key, new (sp.debris.recovery ? BoosterTrack : DebrisTrack)(sp.debris));   // a recovered booster flies its own burns
       if (sp.reattachedAt != null) this.tracks.get(key).reattachedAt = sp.reattachedAt;   // docked again: drawn as part of the vehicle
     }
     return this;

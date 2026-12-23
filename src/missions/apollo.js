@@ -3,7 +3,7 @@
 // that the events try to meet, never an assumption about the result: the real times come out of the simulation.
 //   launch -> S-IC / S-II / S-IVB -> 185 km parking orbit -> trans-lunar injection (S-IVB second burn) -> transposition and docking
 //   -> coast -> lunar orbit insertion -> LM undock -> descent and landing -> surface stay -> ascent -> rendezvous and docking -> trans-Earth injection
-import { getBody, LAUNCH_SITES, surfacePointInertial, sunDirection } from '../../physics/bodies.js';
+import { getBody, LAUNCH_SITES, surfacePointInertial, turnWithBody, sunDirection } from '../../physics/bodies.js';
 import { launchAzimuth } from '../../physics/guidance.js';
 import { circularSpeed, propagateKepler } from '../../physics/orbital.js';
 import { Simulation } from '../../physics/simulation.js';
@@ -97,6 +97,12 @@ export function apolloAscentMission(vehicle, opts = {}) {
 }
 
 const DAY = 86400, HOUR = 3600;
+/**
+ * The real calendar of Apollo 11 for planApolloMission (3.0; before, the planner took the first good day after January 2000). INPUTS from the Mission Report
+ * (MSC-00171): launch day 16 July 1969, launch heading 72 deg, about 73 h from the burn to the Moon (set by raFactor), a lunar orbit against the Moon's
+ * rotation. The time of day comes out of the search: 13:40 UTC, against 13:32 for the real liftoff.
+ */
+export const APOLLO_11_CALENDAR = { startEpoch: (Date.UTC(1969, 6, 16) - Date.UTC(2000, 0, 1, 12)) / 1000, searchDays: 1, dayGap: 0.2, raFactor: 1.5, equatorialInclination: 4, dvSlack: 5 };
 /** Pitch above the horizon against time for the lunar module's ascent (found by trial flights in the simulator, see tests/apollo.test.js). */
 export const LM_ASCENT_TABLE = [[0, 90], [10, 90], [30, 55], [80, 30], [200, 10]];
 
@@ -116,7 +122,7 @@ export function planApolloMission(vehicle, opts = {}) {
   const y = sim.y, B = getBody('earth');
   const park = { r: [y[0], y[1], y[2]], v: [y[3], y[4], y[5]], t: sim.t };
   const burnSeconds = sim.burnTime('stage3', opts.tliDv ?? 3160);
-  const plan = planTransLunar(park, { raFactor: opts.raFactor ?? 1.55, fast: true, coastMin: opts.coastMin ?? 7300, coastMax: opts.coastMax ?? 10500, days: opts.searchDays ?? 60, aimAltitude: aimAlt });
+  const plan = planTransLunar(park, { raFactor: opts.raFactor ?? 1.55, fast: true, coastMin: opts.coastMin ?? 7300, coastMax: opts.coastMax ?? 10500, days: opts.searchDays ?? 60, aimAltitude: aimAlt, startEpoch: opts.startEpoch ?? 0, dayGap: opts.dayGap });
   // among the launch days that reach the Moon, take the one whose course correction (9 hours after the burn) gives an equatorial lunar orbit most cheaply:
   // the orbit plane then stays nearly fixed while the Moon turns beneath it during the surface stay
   // Apollo 11 lifted off in the morning: among the launch days whose correction costs within 12 m/s of the cheapest, take the one with the Sun highest at the pad
@@ -124,8 +130,7 @@ export function planApolloMission(vehicle, opts = {}) {
   const sunAtPad = (epoch) => { const sp = surfacePointInertial('earth', site0.lat * Math.PI / 180, site0.lon * Math.PI / 180, epoch, B.radius); return Math.asin(dot(norm(sp), sunDirection('earth', epoch))) * 180 / Math.PI; };
   const options = [];
   for (const c of plan.candidates.filter((x) => x.missKm * 1000 < getBody('moon').soi * 0.4)) {
-    const phi = B.omega * c.epoch, cs = Math.cos(phi), sn = Math.sin(phi);
-    const rot = (a) => [cs * a[0] - sn * a[1], sn * a[0] + cs * a[1], a[2]];
+    const rot = (a) => turnWithBody('earth', a, 0, c.epoch);
     const s0 = propagateKepler(B.mu, rot(park.r), rot(park.v), c.tau);
     const v1 = add(s0.v, scale(norm(s0.v), c.dv));
     const tc = 9 * HOUR + burnSeconds / 2, sc = propagateKepler(B.mu, s0.r, v1, tc), tAbs = c.epoch + park.t + c.tau + tc;
@@ -198,7 +203,7 @@ export function apolloMissionFromPlan(vehicle, plan, opts = {}) {
     ev('Deploy landing legs', { type: 'all', conditions: [{ type: 'event', id: 'land' }, { type: 'radarAltitude', op: '<=', value: 4000 }] }, { type: 'DEPLOY', target: 'landing_legs' }, ID('legs')),
     ev('Touchdown: deploy antennas', { type: 'landed' }, { type: 'DEPLOY', target: 'all' }, ID('touchdown')),
     // surface stay (Apollo 11: 21.6 hours), then liftoff into the plane of the command module's orbit
-    ev('Plan the liftoff time and direction', after('touchdown', (opts.stay ?? 19) * HOUR), { type: 'PLAN_LIFTOFF', minWait: 1200, phaseLead: 17, downrange: 7.5, ascentTime: 450 }, ID('planLift')),
+    ev('Plan the liftoff time and direction', after('touchdown', (opts.stay ?? 21.2) * HOUR), { type: 'PLAN_LIFTOFF', minWait: 1200, phaseLead: 17, downrange: 7.5, ascentTime: 450 }, ID('planLift')),
     ev('Prepare the ascent stage', { type: 'planned', key: 'liftoff', lead: 90 }, { type: 'ARM_LIFTOFF' }, ID('armLift')),
     ev('Stage separation: the descent stage stays on the Moon', { type: 'planned', key: 'liftoff', lead: 4 }, { type: 'SEPARATE', group: 'lmd' }, ID('sepLmd')),
     ev('Ascent engine ignition: liftoff', { type: 'planned', key: 'liftoff', lead: 0 }, { type: 'IGNITE', group: 'lma' }, ID('liftoff')),
@@ -225,7 +230,7 @@ export function apolloMissionFromPlan(vehicle, plan, opts = {}) {
     // trans-Earth injection (Apollo 11: LM jettison T+130:10, TEI T+135:24, entry interface T+195:03, i.e. 59.7 h home; Mission Report
     // MSC-00171). The planned trip home is the published one; the burn size then follows from the physics (Apollo 11: 1,001 m/s) and is
     // compared with the published value by src/core/mission-validation.js.
-    ev('Plan the trans-Earth injection', after('sepLma', opts.teiPlanDelay ?? 4.4 * HOUR), { type: 'PLAN_TEI', group: 'sm', perigee: 45000, tofTarget: (opts.teiTripHours ?? 70) * HOUR }   /* 2.7: 70 h, not Apollo 11's 59.9 h: with the Moon in its real orbit plane and a launch about a month after the old plan, the 59.9 h trip needs 1,150 m/s (+15 %); 70 h costs about 1,050 m/s */, ID('planTei')),
+    ev('Plan the trans-Earth injection', after('sepLma', opts.teiPlanDelay ?? 14000), { type: 'PLAN_TEI', group: 'sm', perigee: 45000, tofTarget: (opts.teiTripHours ?? 59.6) * HOUR }, ID('planTei')),
     ev('Turn to the burn direction', { type: 'planned', key: 'tei', lead: 400 }, { type: 'SET_GUIDANCE', mode: 'prograde' }, ID('teiTurn')),
     ev('Trans-Earth injection (service module engine)', { type: 'planned', key: 'tei', lead: 0 }, { type: 'BURN', group: 'sm', plan: 'tei', throttle: 1, maxDuration: 600 }, ID('tei')),
     ev('Hold attitude', after('tei', 30), { type: 'SET_GUIDANCE', mode: 'hold' }, ID('holdTei')),

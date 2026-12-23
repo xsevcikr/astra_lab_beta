@@ -20,11 +20,12 @@ export function buildFlight(id, opts = {}) {
   const V = getValidationVehicle(id);
   if (!V) throw new Error(`Unknown validation vehicle ${id}`);
   const vehicle = V.build();
-  if (opts.payloadKg != null) vehicle.components.find((c) => c.kind === 'payload').mass = opts.payloadKg;
+  const payloadKg = opts.payloadKg ?? (opts.recovery ? V.recovery?.[opts.recovery]?.payloadKg : null);
+  if (payloadKg != null) vehicle.components.find((c) => c.kind === 'payload').mass = payloadKg;
   const F = V.flight;
   const mission = launchMission(vehicle, {
     altitude: F.altitude, inclination: F.inclination, insertion: F.insertion, kickAngle: F.kickAngle, insertionAlt: F.insertionAlt,
-    site: F.site, deploy: false, maxTime: opts.maxTime ?? F.maxTime, guidance: { kickAlt: F.kickAlt, ...(opts.guidance ?? {}) },
+    site: F.site, deploy: false, ...(F.azimuth != null ? { azimuth: F.azimuth } : {}), ...(F.periapsisFraction != null ? { periapsisFraction: F.periapsisFraction } : {}), maxTime: opts.maxTime ?? F.maxTime, guidance: { kickAlt: F.kickAlt, ...(opts.guidance ?? {}) },
     name: `${V.name} validation flight`,
   });
   // published stage-to-stage gaps
@@ -33,10 +34,19 @@ export function buildFlight(id, opts = {}) {
   }
   if (F.suborbital) {   // a vertical flight to apogee instead of an orbit: engine shuts down when the propellant is gone, the flight runs on to apogee
     mission.events = mission.events.filter((e) => !['cutoff', 'circ', 'deploy', 'appendages', 'sunpoint', 'fairing'].includes(e.id));
-    mission.events.push({ id: 'cutoff', name: 'Main engine cutoff (propellant gone)', condition: { type: 'propellant', group: 'stage1', op: '<=', value: 0.004 }, action: { type: 'SHUTDOWN', group: 'stage1' }, status: 'pending' });
-    mission.objective = { type: 'suborbital', altitude: 1e9 };
+    mission.events.push({ id: 'cutoff', name: 'Main engine cutoff (propellant gone)', condition: { type: 'propellant', group: 'stage1', op: '<=', value: 0.004 }, action: { type: 'SHUTDOWN', group: 'stage1' }, status: 'pending' },
+      { id: 'apogee', name: 'Highest point: the flight has done its job', condition: { type: 'all', conditions: [{ type: 'event', id: 'cutoff', delay: 2 }, { type: 'verticalSpeed', op: '<=', value: 0 }] }, action: { type: 'END_MISSION', status: 'success' }, status: 'pending' });
+    mission.objective = { type: 'suborbital', altitude: 100e3 };   // the Karman line; the published apogee is a graded row
   }
   if (F.atmosphereProfile) mission.environment = { ...(mission.environment ?? {}), atmosphereProfile: F.atmosphereProfile };   // the day's atmosphere, where the source says it was not the standard one
+  if (opts.recovery) {   // opt-in booster return: stage 1 cuts off with its recovery reserve still in the tanks and is flown back
+    const rc = V.recovery?.[opts.recovery];
+    if (!rc) throw new Error(`${V.name} has no ${opts.recovery} recovery variant`);
+    const sep = mission.events.find((e) => e.id === 'sep1');
+    sep.name = `Stage 1 cutoff with ${(rc.reserve * 100).toFixed(1)} % recovery reserve & separation`;
+    sep.condition.value = rc.reserve;
+    sep.action.recovery = { mode: opts.recovery, ...rc.booster };
+  }
   F.extraEvents?.(mission, vehicle);   // published events the generator does not make (an engine cut early, booster separation ...)
   const table = opts.pitchTable ?? F.pitch;
   if (table) mission.guidance = { mode: 'pitch_program', params: { azimuth: mission.meta.azimuth, table: table.map((r) => [...r]) } };
@@ -78,14 +88,22 @@ export function measure(sim, vehicle, V) {
     m[`${nm}IgnitionAlt`] = at(ignT[k], 'alt');
     m[`${nm}Burn`] = cutT[k] != null && ignT[k] != null ? cutT[k] - ignT[k] : null;
   }
-  m.finalCutoffT = m[`${names[N - 1]}CutoffT`]; m.finalCutoffSpeed = m[`${names[N - 1]}CutoffSpeed`]; m.finalCutoffAlt = m[`${names[N - 1]}CutoffAlt`];
+  m.finalCutoffT = m[`${names[N - 1]}CutoffT`]; m.finalCutoffSpeed = m[`${names[N - 1]}CutoffSpeed`]; m.finalCutoffAlt = m[`${names[N - 1]}CutoffAlt`]; m.finalCutoffMass = at(cutT[N - 1], 'mass');
   const o = sim.result?.summary?.finalOrbit;
   m.orbitPeri = o?.peri ?? null; m.orbitApo = o?.apo ?? null; m.orbitIncl = o?.incl ?? null;
   m.endTime = sim.result?.endTime ?? null;
   // "reaches orbit": the lowest point of the orbit gets above 95% of the target altitude at some time (the payload then really can be carried that far)
   { const pe = col('peri'); let best = -Infinity; for (let i = 0; i < n; i++) if (Number.isFinite(pe[i]) && t[i] > 60 && pe[i] > best) best = pe[i]; m.peakPeriapsis = best; m.reachedOrbit = best >= 0.95 * (V.flight?.altitude ?? Infinity) ? 1 : 0; }
   m.boosterBurn = evT(sim, 'bsep') != null ? evT(sim, 'bsep') - (evT(sim, 'bign') ?? t0) : null;
-  { let hi = 0, sp = 0; const alt = col('alt'), air = col('surfSpeed'); for (let i = 0; i < n; i++) { if (alt[i] > hi) hi = alt[i]; if (air[i] > sp) sp = air[i]; } m.maxAlt = n ? hi : null; m.maxSpeed = n ? sp : null; }
+  { let hi = 0, sp = 0; const alt = col('alt'), air = col('surfSpeed'); for (let i = 0; i < n; i++) { if (alt[i] >= hi) { hi = alt[i]; if (air[i] > sp) sp = air[i]; } }   // the speed is the ASCENT maximum (3.0: the fall back to Earth is not counted)
+     m.maxAlt = n ? hi : null; m.maxSpeed = n ? sp : null; }
+  const rec = sim.result?.summary?.recovery;
+  if (rec) {
+    const evAt = (name) => { const e = rec.events.find((x) => x.name === name); return e ? e.t - t0 : null; };
+    m.boostbackStartT = evAt('Boostback burn start'); m.entryStartT = evAt('Entry burn start'); m.entryEndT = evAt('Entry burn end');
+    m.landingBurnStartT = evAt('Landing burn start'); m.landingT = rec.landed ? rec.t - t0 : null;
+    m.landingSpeed = rec.speed ?? null; m.landingError = rec.error ?? null; m.landingPropLeft = rec.propLeft ?? null; m.boosterLanded = rec.landed ? 1 : 0;
+  }
   const dv = sim.result?.summary?.deltaV ?? {};
   m.dvIdeal = dv.ideal; m.dvGravity = dv.gravity; m.dvDrag = dv.drag; m.dvSteering = dv.steering;
   return m;
@@ -149,7 +167,7 @@ export function runValidationFlight(id, opts = {}) {
   sim.run({ budgetMs: opts.wallMs ?? (opts.quick ? 40000 : 120000) });
   if (!sim.finished) sim._finish(null, 'Wall-clock budget exhausted');
   const metrics = measure(sim, vehicle, V);
-  return { V, vehicle, mission, sim, metrics, rows: compareRows(V, metrics), reached: sim.result.status === 'SUCCESS', fitError: orbitErrorKm(sim, V.flight.altitude) };
+  return { V, vehicle, mission, sim, metrics, rows: compareRows(opts.recovery ? { rows: V.recovery[opts.recovery].rows } : V, metrics), reached: sim.result.status === 'SUCCESS', fitError: orbitErrorKm(sim, V.flight.altitude) };
 }
 
 /** Asynchronous flight for the UI: yields to the browser between slices. opts.onProgress({t}) */
@@ -165,7 +183,7 @@ export async function runValidationFlightAsync(id, opts = {}) {
   }
   if (!sim.finished) sim._finish(null, 'Stopped');
   const metrics = measure(sim, vehicle, V);
-  return { V, vehicle, mission, sim, metrics, rows: compareRows(V, metrics), reached: sim.result.status === 'SUCCESS', fitError: orbitErrorKm(sim, V.flight.altitude) };
+  return { V, vehicle, mission, sim, metrics, rows: compareRows(opts.recovery ? { rows: V.recovery[opts.recovery].rows } : V, metrics), reached: sim.result.status === 'SUCCESS', fitError: orbitErrorKm(sim, V.flight.altitude) };
 }
 
 /**

@@ -5,7 +5,13 @@
 //  * thirdBodies() / thirdBodyAccel(): the pull of the Sun and of the Moon (Earth primary) or of the Sun and Earth (Moon primary) on a spacecraft, as the
 //                    DIFFERENCE between their pull on the craft and on the primary body (the primary is not an inertial centre):
 //                    a = mu_b ((rb - r)/|rb - r|^3 - rb/|rb|^3). Other primaries have no third body here.
+//  * sunForSrp() / srpAccel(): solar radiation pressure (2.9, opt-in settings.srp), cannonball model a = Cr (Phi/c) (A/m) pointing away from the Sun,
+//                    flux Phi = S0 (1 AU / d)^2, zero inside the cylindrical shadow of the primary (Vallado 4th ed., sections 8.6.4 and 5.3).
 import { getBody, bodyStateRelParent, bodyStateAbs, fromRoot, convertFrame } from './bodies.js';
+import { AU, SOLAR_CONSTANT } from './constants.js';
+
+export const C_LIGHT = 299792458;                                 // m/s
+export const SRP_PRESSURE_1AU = SOLAR_CONSTANT / C_LIGHT;          // ~4.54e-6 N/m^2
 
 /** Add the J2, J3, J4 acceleration at (x, y, z) [m] around primary P to out = [ax, ay, az]. */
 export function zonalAccel(P, x, y, z, out) {
@@ -51,5 +57,31 @@ export function thirdBodyAccel(bodies, x, y, z, out) {
     const d2 = dx * dx + dy * dy + dz * dz, d3 = d2 * Math.sqrt(d2), b2 = bx * bx + by * by + bz * bz, b3 = b2 * Math.sqrt(b2);
     out[0] += b.mu * (dx / d3 - bx / b3); out[1] += b.mu * (dy / d3 - by / b3); out[2] += b.mu * (dz / d3 - bz / b3);
   }
+  return out;
+}
+
+/** The SRP switches of a project's settings, only when on (runs without SRP keep their input fingerprints). */
+export const srpSettings = (s = {}) => (s.srp ? { srp: true, ...(Number(s.srpCr) > 0 && { srpCr: Number(s.srpCr) }), ...(Number(s.srpArea) > 0 && { srpArea: Number(s.srpArea) }) } : {});
+
+/** Sun seen from primary `id` at absolute time t: {sHat: unit vector toward the Sun in the primary's axes, p: radiation pressure there [N/m^2]}; null for the Sun itself. */
+export function sunForSrp(id, t) {
+  if (id === 'sun') return null;
+  const e = bodyStateAbs(id, t).r, s = fromRoot(id, [-e[0], -e[1], -e[2]]), d = Math.hypot(s[0], s[1], s[2]);
+  return { sHat: [s[0] / d, s[1] / d, s[2] / d], p: SRP_PRESSURE_1AU * (AU / d) ** 2 };
+}
+
+/** True when (x, y, z) is inside the cylindrical shadow (radius R) behind the primary. */
+export function inShadow(R, x, y, z, sHat) {
+  const along = x * sHat[0] + y * sHat[1] + z * sHat[2];
+  if (along >= 0) return false;
+  const px = x - along * sHat[0], py = y - along * sHat[1], pz = z - along * sHat[2];
+  return px * px + py * py + pz * pz < R * R;
+}
+
+/** Add the radiation-pressure acceleration Cr p A/m (crAm = Cr A / m [m^2/kg]) at (x, y, z) to out; nothing in shadow. */
+export function srpAccel(sun, R, x, y, z, crAm, out) {
+  if (inShadow(R, x, y, z, sun.sHat)) return out;
+  const a = crAm * sun.p;
+  out[0] -= a * sun.sHat[0]; out[1] -= a * sun.sHat[1]; out[2] -= a * sun.sHat[2];
   return out;
 }

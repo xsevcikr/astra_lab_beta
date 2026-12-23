@@ -6,6 +6,11 @@ No account, no cloud and no internet connection are needed. An optional online A
 
 > ASTRA LAB is a simplified engineering laboratory for design studies, education and rapid what-if analysis. Its results show what the documented model predicts for the inputs you give. They are **not** flight-certification results. See `documentation/KNOWN-LIMITATIONS.md` for what the model does and does not cover, and `documentation/DATA-LABELS.md` for what the *Real / Estimated / User-created / Fictional* labels mean.
 
+## New in 3.0 (see CHANGELOG-3.0.md)
+- All nine real rockets fly to their published goal with closed-loop guidance; Apollo 11 flies on its real date and Curiosity from JPL's entry data.
+- Official Earth, Moon and Mars orientation, the measured Sun of every day since 1957, and a real Mars map.
+- Checked against JPL Horizons and independent codes. How good is it? See `documentation/SCORECARD.md` and `documentation/CREDIBILITY.md`.
+
 ## New in 2.3 (see CHANGELOG-2.3.md)
 - Missions run to the end: Apollo comes home with a lifting entry, parachutes and splashdown.
 - A simple first page with a turning 3D Earth and big portals; the Explore Beyond look on every screen.

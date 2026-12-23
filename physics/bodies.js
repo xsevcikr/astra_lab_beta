@@ -8,11 +8,11 @@
 // Body positions: the Earth, Moon and Mars come from the JPL DE440 ephemeris (physics/ephemeris.js, bundled offline, 1950-2100),
 // with t = TDB seconds after J2000.0 (physics/time.js). Outside that span, for bodies without DE440 data, or with
 // setEphemerisModel('kepler'), the two-body Kepler elements below are used (the Moon also has its secular node regression and
-// apsidal advance). The Earth's rotation angle is the IAU Earth rotation angle of UT1 (physics/time.js earthRotationAngle).
+// apsidal advance). The orientation of the Earth, Moon and Mars at a date is the official one (physics/orientation.js).
 import { DEG, AU, SOLAR_CONSTANT } from './constants.js';
-import { Atmosphere } from './atmosphere.js';
+import { Atmosphere, msisQuery } from './atmosphere.js';
 import { ephemerisState, ephemerisCovers } from './ephemeris.js';
-import { earthRotationAngle } from './time.js';
+import { officialAxes } from './orientation.js';
 
 /** dataSource: 'real' | 'estimated' | 'user' | 'fictional' (see documentation/DATA-LABELS.md) */
 const BODY_DEFS = [
@@ -23,7 +23,7 @@ const BODY_DEFS = [
   },
   {
     id: 'earth', name: 'Earth', type: 'planet', parent: 'sun', dataSource: 'real',
-    mu: 3.986004418e14, radius: 6378137, j2: 1.08263e-3, j3: -2.5327e-6, j4: -1.6196e-6, rotationPeriod: 86164.0905, pole: { ra: 0, dec: 90 }, rotation0: 280.46061837, rotationModel: 'era',   // ERA at J2000.0 UT1 (Kepler model); 'era' = IAU ERA of UT1 (DE440 model)
+    mu: 3.986004418e14, radius: 6378137, j2: 1.08263e-3, j3: -2.5327e-6, j4: -1.6196e-6, rotationPeriod: 86164.0905, pole: { ra: 0, dec: 90 }, rotation0: 280.46061837,   // ERA at J2000.0 UT1 (Kepler model); 'era' = IAU ERA of UT1 (DE440 model)
     orbit: { a: 1.495978707e11, e: 0.0167086, i: 0, raan: 0, argp: 102.94719, M0: 357.51716 }, ephemeris: 'earth',
     atmosphere: { model: 'us76', height: 150000, dragHeight: 1000000 },
     surface: { temperature: 288, tDay: 305, tNight: 275, albedo: 0.30, irFlux: 237, friction: 0.7, terrainAmplitude: 150, terrainWavelength: 30000 },
@@ -193,32 +193,61 @@ export function sunDirection(id, t) {
 }
 
 // ---------- body-fixed <-> inertial ----------
-/** Rotation angle [rad] of the body's prime meridian from its frame's x axis at time t [TDB s after J2000]. Earth: IAU ERA of UT1. */
-export function rotationAngle(id, t, theta0 = 0) {
-  const b = getBody(id);
-  if (b.rotationModel === 'era' && ephemerisModel === 'de440') return theta0 + earthRotationAngle(t);
-  return theta0 + (b.rotation0 ?? 0) * DEG + b.omega * t;
+// 3.0: the official orientation of each body at any date (physics/orientation.js): Earth with IAU 2006 precession and the main nutation terms, the Moon
+// and Mars with the pole and prime meridian of the IAU working group. The inertial frames above do not move; the body turns inside them. With
+// setEphemerisModel('kepler'), and for any other body, the old model is used: a uniform spin about the frame's z axis.
+const _axes = new Map();
+/** The body-fixed axes [x (prime meridian), y, z (north pole)] at time t [TDB s after J2000], written in the body's inertial frame. */
+export function bodyAxes(id, t) {
+  const c = _axes.get(id);
+  if (c && c.t === t && c.m === ephemerisModel) return c.A;
+  let A;
+  const J = ephemerisModel === 'de440' ? officialAxes(id, t) : null;                    // in ICRF (equatorial J2000) axes
+  if (J) A = J.map((a) => (id === 'earth' ? a : fromRoot(id, toRoot('earth', a))));
+  else { const b = getBody(id), th = (b.rotation0 ?? 0) * DEG + b.omega * t, cs = Math.cos(th), sn = Math.sin(th); A = [[cs, sn, 0], [-sn, cs, 0], [0, 0, 1]]; }
+  _axes.set(id, { t, m: ephemerisModel, A });
+  return A;
 }
-
+/** Rotation angle [rad] of the body's prime meridian from its frame's x axis at time t [TDB s after J2000]. */
+export function rotationAngle(id, t, theta0 = 0) {
+  const x = bodyAxes(id, t)[0];
+  return theta0 + Math.atan2(x[1], x[0]);
+}
+/** Where a vector fixed to the turning body at time t0 points at time t1 (both in the body's inertial frame). */
+export function turnWithBody(id, v, t0, t1) {
+  const A = bodyAxes(id, t0), f = A.map((a) => a[0] * v[0] + a[1] * v[1] + a[2] * v[2]), B = bodyAxes(id, t1);
+  return [0, 1, 2].map((k) => f[0] * B[0][k] + f[1] * B[1][k] + f[2] * B[2][k]);
+}
 /** Inertial position of a surface point (lat, lon in radians, radius r). */
 export function surfacePointInertial(id, lat, lon, t, radius) {
-  const b = getBody(id);
-  const R = radius ?? b.radius;
-  const th = lon + rotationAngle(id, t);
-  return [R * Math.cos(lat) * Math.cos(th), R * Math.cos(lat) * Math.sin(th), R * Math.sin(lat)];
+  const R = radius ?? getBody(id).radius, A = bodyAxes(id, t);
+  const x = R * Math.cos(lat) * Math.cos(lon), y = R * Math.cos(lat) * Math.sin(lon), z = R * Math.sin(lat);
+  return [x * A[0][0] + y * A[1][0] + z * A[2][0], x * A[0][1] + y * A[1][1] + z * A[2][1], x * A[0][2] + y * A[1][2] + z * A[2][2]];
 }
-/** Velocity of the co-rotating surface (atmosphere) at inertial position r. */
-export function corotationVelocity(id, r) {
-  const w = getBody(id).omega; // omega x r with omega = (0,0,w)
-  return [-w * r[1], w * r[0], 0];
+/** Spin vector [rad/s] at time t, in the body's inertial frame. */
+export function spinVector(id, t) { const w = getBody(id).omega, z = bodyAxes(id, t)[2]; return [w * z[0], w * z[1], w * z[2]]; }
+/** Velocity of the co-rotating surface (atmosphere) at inertial position r and time t. */
+export function corotationVelocity(id, r, t) {
+  const w = spinVector(id, t);
+  return [w[1] * r[2] - w[2] * r[1], w[2] * r[0] - w[0] * r[2], w[0] * r[1] - w[1] * r[0]];
 }
 /** Latitude, longitude (body fixed), radius from inertial position. */
 export function latLonFromInertial(id, r, t) {
+  const A = bodyAxes(id, t), f = A.map((a) => a[0] * r[0] + a[1] * r[1] + a[2] * r[2]);
   const rr = Math.hypot(r[0], r[1], r[2]);
-  const lat = Math.asin(Math.max(-1, Math.min(1, r[2] / rr)));
-  let lon = Math.atan2(r[1], r[0]) - rotationAngle(id, t);
-  lon = ((lon + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
-  return { lat, lon, r: rr };
+  return { lat: Math.asin(Math.max(-1, Math.min(1, f[2] / rr))), lon: Math.atan2(f[1], f[0]), r: rr };
+}
+/**
+ * 2.9: NRLMSISE-00 sample at position r in the Earth's equatorial J2000 frame at tAbs [s from J2000], space weather sw = {f107, f107a, ap}.
+ * Longitude from the Earth rotation angle, local solar time from the hour angle of the Sun (12 h under the Sun), day and UT from tAbs.
+ */
+const _sunQ = { k: NaN, ra: 0 };
+export function msisAtPosition(r, tAbs, sw) {
+  const k = Math.floor(tAbs / 600);   // shortcut: Sun direction refreshed every 10 min (0.04 deg of local time), enough for density
+  if (k !== _sunQ.k) { const s = sunDirection('earth', k * 600); _sunQ.k = k; _sunQ.ra = Math.atan2(s[1], s[0]); }
+  const ll = latLonFromInertial('earth', r, tAbs);
+  const lst = (((12 + (Math.atan2(r[1], r[0]) - _sunQ.ra) * 12 / Math.PI) % 24) + 24) % 24;
+  return msisQuery(ll.r - getBody('earth').radius, ll.lat, ll.lon, lst, tAbs, sw);
 }
 /** Local east/north/up unit vectors at inertial position r. */
 export function localFrame(r) {

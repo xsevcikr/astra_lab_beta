@@ -5,6 +5,7 @@
 import { add, sub, scale, dot, cross, len, norm, madd, clamp, projectOnPlane } from './vec.js';
 import { localFrame } from './bodies.js';
 import { DEG } from './constants.js';
+import { predictiveSteering } from './predictive-guidance.js';
 
 /** Launch azimuth (rad from north, clockwise) for a target inclination, corrected for planetary rotation. */
 export function launchAzimuth(latRad, incRad, vOrbit, vRot) {
@@ -81,6 +82,7 @@ export function guidanceStep(g, c) {
 function liftingEntry(g, c, up) {
   const p = g.params || {};
   const m = g.memo;
+  if (p.rangeBank != null) return rangeEntry(g, c, up);
   const vAirLen = len(c.vAir);
   const dir = vAirLen > 1 ? scale(c.vAir, -1 / vAirLen) : scale(up, -1);
   const speed = vAirLen;
@@ -101,6 +103,28 @@ function liftingEntry(g, c, up) {
   if (speed < (p.liftOffSpeed ?? 600)) cosB = 1;
   const bank = Math.acos(cosB) * sign;
   return { dir, throttle: null, bank, info: { bank: bank / DEG, dragG: D / gE } };
+}
+
+/**
+ * Mars Science Laboratory-style entry (3.0), the phases of its guidance (Way 2013, Table 5): hold a pre-set bank until the deceleration sensor reads
+ * 0.2 g; range control with the lift banked to one side and then the other (the reversals keep the path straight); below `alignSpeed` heading
+ * alignment, lift nearly straight up; below `sufrSpeed` the balance masses are thrown off, the capsule trims at zero angle of attack and the lift is gone.
+ * SIMPLIFIED: the range-control bank is one fixed angle, where the real computer corrects it every cycle for the distance to the target.
+ */
+function rangeEntry(g, c, up) {
+  const p = g.params, m = g.memo, v = len(c.vAir), D = Math.max(c.dragAccel ?? 0, 0) / 9.80665;
+  if (m.phase == null) { m.phase = 'pre-bank'; m.side = 1; m.rev = 0; m.bank = p.rangeBank; }
+  if (m.phase === 'pre-bank' && D > 0.2) m.phase = 'range control';
+  if (m.phase === 'range control') {
+    const R = p.reversals ?? [];
+    if (m.rev < R.length && v < R[m.rev]) { m.rev++; m.side = -m.side; }
+    if (v < p.alignSpeed) m.phase = 'heading alignment';
+  }
+  if (m.phase === 'heading alignment' && v < p.sufrSpeed) m.phase = 'straighten up';
+  const want = m.phase === 'heading alignment' ? m.side * p.alignBank : m.phase === 'straighten up' ? 0 : m.side * p.rangeBank;
+  const dt = m.t == null ? 0 : Math.max(0, c.t - m.t), lim = (p.bankRate ?? 20) * dt; m.t = c.t;
+  m.bank += clamp(want - m.bank, -lim, lim);
+  return { dir: v > 1 ? scale(c.vAir, -1 / v) : scale(up, -1), throttle: null, bank: m.bank * DEG, liftScale: m.phase === 'straighten up' ? 0 : 1, info: { phase: m.phase, bank: m.bank, dragG: D } };
 }
 
 // ---------------- ascent: vertical rise -> pitch kick -> gravity turn -> (optional) closed-loop insertion ----------------
@@ -167,6 +191,23 @@ function ascent(g, c, fr, tm) {
   return insertion(g, c, fr);
 }
 
+/**
+ * Horizontal thrust direction that also turns the flight into the wanted orbital plane (params.inclination, deg): point along the velocity still to be
+ * gained. At this latitude an orbit of inclination i heads for the azimuth sin(az) = cos(i) / cos(latitude), measured in the non-rotating frame.
+ */
+function planeSteering(g, c, fr, vh, vt, hdir) {
+  const p = g.params, m = g.memo;
+  if (p.inclination == null || vt < 500) return hdir;
+  const s = clamp(Math.cos(p.inclination * DEG) / Math.max(Math.hypot(fr.up[0], fr.up[1]), 1e-6), -1, 1), cn = Math.sqrt(1 - s * s) * (dot(vh, fr.north) >= 0 ? 1 : -1);
+  const want = add(scale(fr.east, s), scale(fr.north, cn)), vOrb = Math.sqrt(c.mu / (c.radius + (p.targetAlt ?? 200000)));
+  const gain = sub(scale(want, vOrb), vh), left = len(gain);
+  if (left > 150 || !m.yaw) {   // near the end the remaining velocity is too small to point along: hold the last yaw angle
+    const side = [fr.up[1] * hdir[2] - fr.up[2] * hdir[1], fr.up[2] * hdir[0] - fr.up[0] * hdir[2], fr.up[0] * hdir[1] - fr.up[1] * hdir[0]];
+    m.yaw = clamp(Math.atan2(dot(gain, side), Math.max(dot(gain, hdir), 1)), -0.6, 0.6); m.side = side;
+  }
+  return norm(add(scale(hdir, Math.cos(m.yaw)), scale(m.side, Math.sin(m.yaw))));
+}
+
 // ---------------- closed-loop altitude-hold insertion steering ----------------
 function insertion(g, c, fr) {
   const p = g.params;
@@ -193,6 +234,16 @@ function insertion(g, c, fr) {
   }
   const sinPhi = clamp(aRadial / aT, p.minSinPitch ?? -0.12, 0.98);
   let phi = Math.asin(sinPhi);
+  if (p.predictive) {   // 3.0: plan the rest of the ascent through every later stage (physics/predictive-guidance.js)
+    const s = predictiveSteering(g, { t: c.t, mu: c.mu, radius: c.radius, r, vr, vt, mass: c.mass, ascentPlan: c.ascentPlan });
+    if (s) {
+      const dt = g.lastT === undefined ? 0 : Math.max(0, c.t - g.lastT); g.lastT = c.t;
+      if (g.lastPhi === undefined) g.lastPhi = Math.atan2(vr, Math.max(vt, 1));
+      const lim = (p.pitchRate ?? 3) * DEG * dt; g.lastPhi += clamp(s.pitch - g.lastPhi, -lim, lim);
+      phi = g.lastPhi;
+      return { dir: norm(add(scale(up, Math.sin(phi)), scale(planeSteering(g, c, fr, vh, vt, hdir), Math.cos(phi)))), throttle: null, info: { phase: 'predictive', pitch: phi / DEG, tgo: s.tgo, short: s.short, miss: s.miss } };
+    }
+  }
   if (p.holdUntilAccel != null) {
     // opt-in (Apollo S-IVB restarts): while the engine is still spooling up the thrust estimate is meaningless, so hold the last pitch
     // (first time: the flight-path angle); afterwards the commanded pitch may change at most `pitchRate` deg/s, so a mode switch never asks for a sudden attitude step
@@ -230,7 +281,7 @@ function targetAt(g, c, T) {
 function landing(g, c, fr) {
   const p = g.params;
   const up = fr.up;
-  g.phase ??= 'coast';
+  g.phase ??= p.startPhase ?? 'coast';   // 2.9: a Mars lander starts in 'terminal' right after backshell separation (it is already low and slow)
   const m = g.memo;
   const vRel = c.vRel;
   const vUp = dot(vRel, up);
@@ -355,4 +406,4 @@ function landing(g, c, fr) {
   return { dir, throttle, ignite: g.phase !== 'coast', info: { phase: g.phase, vTarget, vUp, h, Tgo: m.Tgo, range: m.rangePlanned } };
 }
 /** Inertial velocity of the co-rotating surface at position rT (used as the velocity target). */
-function corotationApprox(c, rT) { return [-c.omega * rT[1], c.omega * rT[0], 0]; }
+function corotationApprox(c, rT) { return c.spin ? cross(c.spin, rT) : [-c.omega * rT[1], c.omega * rT[0], 0]; }

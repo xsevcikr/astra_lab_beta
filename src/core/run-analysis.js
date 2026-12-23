@@ -2,9 +2,11 @@
 // engineer say about a simulation comes from here, and everything here is computed from recorded telemetry / result data.
 import { CHANNEL_META } from '../../physics/telemetry.js';
 import { DebrisTrack } from '../../physics/debris.js';
+import { BoosterTrack } from '../../physics/booster-recovery.js';
 import { getBody, latLonFromInertial } from '../../physics/bodies.js';
 import { elementsFromState } from '../../physics/orbital.js';
 import { orbitResultText } from './orbit-goal.js';
+import { trackFromTelemetry, commWindows, stationsFor } from './groundtrack.js';
 
 const fmt = (v, d = 1) => (Number.isFinite(v) ? Number(v).toFixed(d) : '–');
 const km = (m) => `${fmt(m / 1000, 1)} km`;
@@ -129,6 +131,16 @@ export function compareMetrics(ma, mb) {
 export { CHANNEL_META };
 
 /**
+ * Communication windows per ground station (the project's own station + the built-in NSN / DSN / ESTRACK list), computed from the
+ * recorded lat / lon / altitude while the craft flies around Earth, with the station's minimum elevation (default 5 deg).
+ * @returns [{station, name, start, end, duration, maxElev}] mission times in s, elevation in deg
+ */
+export function commWindowsForRun(record, tel) {
+  const env = record.environment ?? {};
+  return commWindows(trackFromTelemetry(tel, 'earth'), stationsFor(env), { radius: getBody('earth').radius, minElevDeg: env.groundStation?.minElevationDeg ?? 5 });
+}
+
+/**
  * Where do the jettisoned stages and fairings go? Each piece is flown on with gravity and drag (physics/debris.js) from the state
  * recorded at separation. Pieces that reach the ground get an impact time, position (lat / lon) and speed; pieces still in flight
  * after the horizon are reported with their orbit. Nominal separation velocity and tumbling drag are assumed (see documentation/PHYSICS.md).
@@ -142,7 +154,7 @@ export function debrisReport(record, { horizon = 10800 } = {}) {
   for (const s of seps) {
     const d = s.debris; if (!d) continue;
     const body = getBody(d.body);
-    const tr = new DebrisTrack(d);
+    const tr = new (d.recovery ? BoosterTrack : DebrisTrack)(d);   // a recovered booster: its landing point, not a ballistic impact
     const st0 = tr.stateAt(s.t);
     const st = tr.stateAt(s.t + horizon);
     const row = { group: s.group, label: d.label, mass: d.mass, tSep: s.t, altSep: st0?.alt ?? null, impact: null, orbit: null };

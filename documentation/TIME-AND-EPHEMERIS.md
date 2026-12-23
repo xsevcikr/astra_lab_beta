@@ -63,8 +63,15 @@ python3 scripts/build-ephemeris.py /path/to/de440s.bsp
 ```
 The script refuses any file whose size or MD5 differs from the official kernel and fails if a fit tolerance is missed.
 
+## Orientation (3.0)
+
+`physics/orientation.js` gives the axes of the turning bodies in the J2000 frame. `bodyAxes`, `surfacePointInertial`, `latLonFromInertial` and `corotationVelocity` in physics/bodies.js are built on it.
+
+* Earth: IAU 2006 precession, the main nutation terms and the Earth rotation angle of UT1. Checked against the IAU's ERFA library in tests/crosscheck.test.js.
+* Moon and Mars: pole and prime meridian of the IAU Working Group on Cartographic Coordinates and Rotational Elements.
+* Outside the ephemeris model (`setEphemerisModel('kepler')`) the old uniform spin is used.
+
 ## Not done yet
 
-* Precession, nutation and polar motion (the Earth's axes are the J2000 equator, EME2000).
-* Light time and aberration (positions are geometric).
-* Official IAU prime meridians for the Moon and Mars.
+* Polar motion, the small nutation terms and light time.
+* The Moon's physical libration from DE440 (the IAU formula is used).

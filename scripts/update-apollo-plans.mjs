@@ -4,9 +4,9 @@
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { buildApolloStack } from '../src/vehicles/apollo.js';
-import { planApolloMission } from '../src/missions/apollo.js';
+import { planApolloMission, APOLLO_11_CALENDAR } from '../src/missions/apollo.js';
 
-const plan = planApolloMission(buildApolloStack());
+const plan = planApolloMission(buildApolloStack(), APOLLO_11_CALENDAR);
 console.log(JSON.stringify(plan));
 const text = `// Stored launch plan of the ready-made Apollo-style Moon rocket (data/templates.js). Written by scripts/update-apollo-plans.mjs; do not edit by hand.
 // A plan is the launch epoch and the burn start found by flying the Saturn V ascent in the real simulator and searching the Earth-Moon launch window.

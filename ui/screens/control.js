@@ -13,6 +13,7 @@ import { launchGate } from '../lib/missing.js';
 import { cleanColumn } from '../../src/core/numfmt.js';
 import { launchChecklist } from '../../src/core/needs.js';
 import { syncMission, orbitWindow } from '../../src/core/consistency.js';
+import { mapOverlay } from '../lib/groundmap.js';
 
 export default {
   id: 'control', title: 'Mission Control', fill: true,
@@ -29,6 +30,7 @@ export default {
     const banner = h('div', { class: 'callout', style: { position: 'absolute', left: '50%', top: '50px', transform: 'translateX(-50%)', display: 'none', fontSize: '14px' } }); stage.overlay.append(banner);
     const slow = h('div', { class: 'callout warn mif-live-slow', id: 'live-slow', style: { display: 'none' } });
     stage.overlay.append(slow);
+    const gmap = mapOverlay(h); stage.overlay.append(gmap.el);
     const ribbon = h('div', { class: 'phase-ribbon', id: 'phase-ribbon' });
     const flightCallout = h('div', { class: 'flight-callout', id: 'flight-callout', style: { display: 'none' } }); stage.overlay.append(flightCallout);
     const bar = h('div', { class: 'control-bar' });
@@ -150,7 +152,7 @@ export default {
         h('button', { class: 'btn', id: 'live-pause', disabled: !running, onclick: () => { live.paused = !live.paused; buildBar(); } }, live?.paused ? 'Resume' : 'Pause'),
         h('button', { class: 'btn std-only', id: 'live-step', title: 'Pause first, then advance the flight one second at a time', disabled: !running, onclick: () => { live.paused = true; live.step(1); buildBar(); frame(0, performance.now()); } }, 'Step 1 s'),
         h('button', { class: 'btn danger', disabled: !running, onclick: () => live.stop() }, 'Stop'),
-        speedBtns,
+        speedBtns, gmap.button,
         select([...new Set([...SPEEDS.filter((s) => s <= 10000), live?.speed ?? 1])].sort((x, y) => x - y).map((s) => [s, `${s}×`]), live?.speed ?? 1, (x) => { if (live) live.setSpeed(+x); buildBar(); }, { id: 'live-speed', title: 'More speeds', class: 'input std-only' }),
         h('span', { id: 'live-rtf', class: 'muted mono' }, ''),
         h('span', { style: { flex: 1 } }),
@@ -256,6 +258,7 @@ export default {
     function charts(sim) {
       const tel = sim.telemetry; if (tel.count < 3) return;
       const t = tel.column('t');
+      gmap.draw({ tel, frame: sim.now, env: sim.env });
       chA.setData(t, [{ id: 'alt', label: 'Height', unit: 'm', values: cleanColumn(tel.column('alt')) }]); chS.setData(t, [{ id: 'surfSpeed', label: 'Speed over ground', unit: 'km/h', values: cleanColumn(tel.column('surfSpeed'), 0.005, 3.6) }]);
     }
     function showResult() {

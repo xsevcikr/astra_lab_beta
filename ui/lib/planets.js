@@ -393,6 +393,7 @@ const PHOTO_MAPS = {
   // 2.4: sharper versions (used at medium and high quality) and a real satellite cloud map; each falls back to the older file if missing
   earth24: { color: 'earth-color-4k.jpg', height: 'earth-height-2k.png', night: 'earth-night.jpg', water: 'earth-water-2k.png', clouds: 'earth-clouds.jpg' },
   moon: { color: 'moon-color.jpg', height: 'moon-height.jpg' },
+  mars: { color: 'mars-color.jpg', height: 'mars-height.png' },   // 3.0: Viking orbiter colour mosaic and MOLA heights (USGS)
 };
 export class PlanetTextures {
   constructor(gl, quality = 'medium') {
@@ -475,6 +476,8 @@ export class PlanetTextures {
       if (maps.clouds || bodyId !== 'earth' || !this.q.clouds || it.res?.W === (this.q.tex[0] >= 1024 ? this.q.tex[0] : 1024)) compose(); else it.onFinal = () => { it.onFinal = null; compose(); };
     }).catch((e) => { it.photo = 'off'; console.info?.(`Using generated ${bodyId} texture (${e.message})`); });
   }
+  /** True when the picture of this body will not change any more (a view that redraws only on demand keeps drawing until then). */
+  settled(bodyId) { const it = this.items.get(bodyId); return !!it && (it.failed || (it.photo ? it.photo !== 'loading' : it.final)); }
   /** Milky way texture for the sky dome. */
   sky() {
     let it = this.items.get('sky');

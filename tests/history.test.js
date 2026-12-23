@@ -16,6 +16,21 @@ test('push dedupes identical states and caps unnamed snapshots; named versions s
   h.name(a, ''); assert.equal(h.list().find((e) => e.n === a)?.name ?? null, null);
 });
 
+test('size budget: big snapshots are trimmed oldest-first (branches before the main line); named and current versions stay', () => {
+  const big = (i) => ({ i, pad: 'x'.repeat(10000) });   // ~10 kB each
+  const h = new History({ maxBytes: 55000 });
+  const first = h.push(big(0), 'first'); h.name(first, 'Keep');
+  for (let i = 1; i <= 4; i++) h.push(big(i), `v${i}`);
+  h.undo(); h.undo(); h.push(big(99), 'new line');   // v3, v4 go to the branch archive
+  for (let i = 5; i <= 9; i++) h.push(big(i), `v${i}`);
+  assert.ok(h.bytes <= 55000, `history is ${h.bytes} bytes`);
+  const l = h.list({ branches: true });
+  assert.ok(l.some((e) => e.name === 'Keep'), 'named version kept');
+  assert.equal(l.find((e) => e.current).label, 'v9');
+  assert.ok(!l.some((e) => e.branch), 'the archived branch went first');
+  assert.ok(h.canUndo);
+});
+
 test('undo then a new change archives the redo branch; restoring a branch version is a new undoable step', () => {
   const h = new History();
   h.push({ x: 1 }, 'A'); const b = h.push({ x: 2 }, 'B'); h.push({ x: 3 }, 'C');

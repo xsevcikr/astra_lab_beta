@@ -14,6 +14,7 @@ import { term } from '../lib/widgets.js';
 import { t } from '../../src/core/i18n.js';
 import { launchChecklist } from '../../src/core/needs.js';
 import { describeFlight } from '../../src/core/makeitfly.js';
+import { evaluateLaunchWeather } from '../../src/core/launch-rules.js';
 import { syncMission, pickRunId, runIsCurrent, orbitResultText, orbitTargetText, vehicleWord } from '../../src/core/consistency.js';
 
 export default {
@@ -41,14 +42,19 @@ export default {
         h('div', { class: 'muted adv-only', style: { fontSize: '12px' } }, 'Accuracy only changes the time step while coasting far from a surface. Powered flight and atmosphere always use the fine step. Same inputs always give the same output.'),
         canTune ? h('label', { class: 'row std-only' }, h('input', { type: 'checkbox', checked: S.tune, onchange: (e) => (S.tune = e.target.checked) }), h('span', null, 'Try up to 12 launch angles until one reaches orbit (slower)')) : null,
         h('div', { class: 'row' },
-          h('button', { class: 'btn primary big', id: 'run-fast', disabled: !ready, onclick: () => { if (launchGate(app, { inlineSelector: '#sim-needs' })) runFast(); } }, B ? 'Launch' : t('sim.run', 'Run simulation')),
-          h('button', { class: 'btn big', id: 'run-live', disabled: !ready, onclick: () => { if (launchGate(app, { inlineSelector: '#sim-needs' })) app.navigate('control', { autostart: true }); } }, B ? 'Watch live' : t('sim.watch', 'Watch live')),
+          h('button', { class: 'btn primary big', id: 'run-fast', disabled: !ready, onclick: () => { if (launchGate(app, { inlineSelector: '#sim-needs' })) { wxWarn(); runFast(); } } }, B ? 'Launch' : t('sim.run', 'Run simulation')),
+          h('button', { class: 'btn big', id: 'run-live', disabled: !ready, onclick: () => { if (launchGate(app, { inlineSelector: '#sim-needs' })) { wxWarn(); app.navigate('control', { autostart: true }); } } }, B ? 'Watch live' : t('sim.watch', 'Watch live')),
           (!B || S.busy) ? h('button', { class: 'btn danger', disabled: !S.busy, onclick: () => { app.api.execute('STOP_SIMULATION'); } }, 'Stop') : null),
+        launchWeather(),
         S.busy ? progressView() : null));
       page.append(h('div', { class: 'grid g2' }, setup, resultPanel()));
       if (atLeast(app.settings.mode, 'expert')) page.append(physicsOptionsPanel(app));
       { const rp = runsPanel(); rp.classList?.add('std-only'); page.append(rp); }
     }
+    // 2.9: launch weather from the stored sounding / real weather (src/core/launch-rules.js). Only a warning: the user can always fly.
+    const wx = () => (app.project.environment?.sounding ? evaluateLaunchWeather(app.project.environment, app.project.vehicle?.launchLimits) : null);
+    function launchWeather() { const ev = wx(); return ev && ev.status !== 'na' ? h('div', { class: `callout ${ev.status === 'go' ? 'ok' : 'warn'}`, id: 'sim-weather' }, h('b', null, ev.text), ev.reasons.length ? h('div', null, ev.reasons.join(' ')) : null) : null; }
+    function wxWarn() { const ev = wx(); if (ev?.status === 'nogo') toast(`Launch weather NO-GO: ${ev.reasons.join(' ')} Flying anyway.`, 'bad', 9000); }
     const LIGHT = { go: 'GO', caution: 'CAUTION', nogo: 'NO-GO', na: 'n/a' };
     /** Go / No-Go poll: one light per station, each derived from real design checks (src/core/readiness.js). */
     function readinessPanel(v, m) {

@@ -7,7 +7,7 @@ import { atmoOf, skyState } from './sky.js';
 import { apolloGeometry, apolloLivery, lmLegsGeometry } from './apollo-geo.js';
 import { qMul, qFromAxisAngle, qNormalize, qRotate } from '../../physics/vec.js';
 import { computeLayout } from '../../physics/vehicle-model.js';
-import { getBody, sunDirection, localFrame, surfacePointInertial } from '../../physics/bodies.js';
+import { getBody, bodyAxes, sunDirection, localFrame, surfacePointInertial } from '../../physics/bodies.js';
 
 export const CAMERA_MODES = [
   { id: 'free', label: 'Free orbit', hint: 'Drag to rotate, wheel to zoom' },
@@ -766,11 +766,11 @@ export class SceneView {
     const starB = Math.max(0, Math.min(1, 1 - (sky ? sky.lum : 0) * 4.5));
     if (starB > 0.004) { r.drawStars(vpStars, starB, this._starData()); r.drawSkyDome(vpStars, this.tex.sky(), starB * 0.9); }
     const centre = V3.mul(pos, -1);
-    const spin = (body.omega ?? 0) * (state.time ?? 0);
-    const planetModel = M4.mul(M4.translate(centre[0], centre[1], centre[2]), M4.mul(M4.rotZ(spin), M4.scale(R)));
+    const turn = M4.fromBasis(...bodyAxes(bodyId, state.time ?? 0));   // the real orientation at this date (3.0: before, the map was turned against the ground)
+    const planetModel = M4.mul(M4.translate(centre[0], centre[1], centre[2]), M4.mul(turn, M4.scale(R)));
     r.drawPlanet(planetModel, vpFar, { kind: bodyKind(bodyId), light, eye: cam.eye, tex, fill: (this._shot ?? this.mode) === 'orbit' ? 0.6 : 0.05 * smooth(2e4, 2e5, eyeAlt) + 0.012 });
     if (tex?.B && this.q.clouds && tex.final && eyeAlt > 9000) {
-      const cm = M4.mul(M4.translate(centre[0], centre[1], centre[2]), M4.mul(M4.rotZ(spin + 2e-5 * (state.time ?? 0)), M4.scale(R * 1.0018)));
+      const cm = M4.mul(M4.translate(centre[0], centre[1], centre[2]), M4.mul(M4.mul(turn, M4.rotZ(2e-5 * ((state.time ?? 0) % 1e6))), M4.scale(R * 1.0018)));
       r.drawClouds(cm, vpFar, { light, tex, alpha: 0.95 * smooth(9e3, 17e3, eyeAlt) * (1 - 0.6 * smooth(3e4, 1e5, eyeAlt) * (1 - smooth(4e5, 1.5e6, eyeAlt))) });   // grazing views from low orbit: keep the cloud deck from bleaching the whole planet
     }
     if (A) r.drawAtmosphere(centre, vpFar, { a: A, R: R / 1000, alt0: eyeAlt / 1000, eye: cam.eye, up: eyeUp, light, steps: this.q.atmoSteps, expo: 1 - 0.82 * smooth(1.5e3, 95e3, eyeAlt) });
@@ -893,7 +893,7 @@ export class SceneView {
     for (const tr of deb.tracks) {
       if (tr.reattachedAt != null && deb.t >= tr.reattachedAt) continue;
       const st = tr.stateAt(deb.t); if (!st) continue;
-      if (st.impact && deb.t - st.impact.t > 90) continue;              // wreck disappears from the view after 90 s
+      if (st.impact && !st.impact.landed && deb.t - st.impact.t > 90) continue;   // wreck disappears from the view after 90 s (a landed booster stays)
       let rel = V3.sub(st.r, pos); let qd = st.q;
       const d = tr.d;
       if (d.companion && ctx.choreo?.id === 'docking' && ctx.q) {   // final approach and docking: the command module glides in nose to nose with the lunar module (scripted playback)

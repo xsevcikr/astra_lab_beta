@@ -25,9 +25,10 @@ export const ENTRY_VEHICLES = {
 export class EntrySim {
   constructor(vehicle, opts = {}) {
     this.v = typeof vehicle === 'string' ? ENTRY_VEHICLES[vehicle] : vehicle;
-    this.o = { body: 'earth', entryAlt: 121920, entrySpeed: 11000, gammaDeg: -6.5, dt: 0.1, maxTime: 3000, sampleInterval: 1, record: true, bankDeg: 60, guidance: 'constant-bank', targetRange: null, ...opts };
+    this.o = { body: 'earth', entryAlt: 121920, entrySpeed: 11000, gammaDeg: -6.5, dt: 0.1, maxTime: 3000, sampleInterval: 1, record: true, bankDeg: 60, guidance: 'constant-bank', targetRange: null, groundAlt: 0, surfaceRadius: null, ...opts };
     this.d = { densityScale: 1, cdScale: 1, ldScale: 1, massScale: 1, chuteFailures: [], gammaErrorDeg: 0, ...(opts.dispersions || {}) };
     this.body = getBody(this.o.body);
+    if (this.o.surfaceRadius) this.body = { ...this.body, radius: this.o.surfaceRadius };   // the reference surface at the landing latitude (a planet is not a sphere)
     this.rec = new FlightRecorder({ vehicle: this.v.name, run: opts.runName || 'entry', sampleInterval: this.o.sampleInterval });
     this.timeline = new Timeline();
     this.shield = new ThermalNetwork([{ id: 'heatshield', name: 'Heat shield', mass: 400, cp: 1500, area: Math.PI * (this.v.diameter / 2) ** 2, emissivity: 0.85, absorptivity: 0, T: 250,
@@ -84,7 +85,7 @@ export class EntrySim {
     let p = this.polar();
     this.guidance(p);
     // powered descent (Mars) after backshell separation
-    if (this.v.poweredDescent && !this.pd && this.chuteState[0] === 'open' && p.alt < this.v.poweredDescent.startAlt) {
+    if (this.v.poweredDescent && !this.pd && this.chuteState[0] === 'open' && p.alt - this.o.groundAlt < this.v.poweredDescent.startAlt) {
       this.y[4] = this.v.poweredDescent.dryAfterBackshell + this.v.poweredDescent.prop;
       this.chuteState[0] = 'released';
       this.pd = { on: true, prop: this.v.poweredDescent.prop, throttle: 0 };
@@ -94,7 +95,7 @@ export class EntrySim {
       // braking curve: descend at the speed that can still be stopped with half the spare acceleration
       const g = this.body.mu / p.r ** 2;
       const aNet = (this.v.poweredDescent.brakeFraction ?? 0.5) * (this.v.poweredDescent.thrust / this.y[4] - g);
-      const vzCmd = -Math.max(0.75, Math.min(this.v.poweredDescent.maxDescentRate ?? 120, Math.sqrt(2 * Math.max(0, aNet) * Math.max(0, p.alt - 20))));
+      const vzCmd = -Math.max(0.75, Math.min(this.v.poweredDescent.maxDescentRate ?? 120, Math.sqrt(2 * Math.max(0, aNet) * Math.max(0, p.alt - this.o.groundAlt - 20))));
       const a = 2 * (vzCmd - p.vr) + g;
       this.pd.throttle = Math.max(0.1, Math.min(1, a * this.y[4] / this.v.poweredDescent.thrust));
       if (this.pd.prop <= 0) { this.pd.on = false; this.timeline.add(this.t, 'failure', 'Descent propellant exhausted', { severity: 'critical' }); }
@@ -120,7 +121,7 @@ export class EntrySim {
     this.v.chutes.forEach((c, i) => {
       if (this.chuteState[i] !== 'stowed' || p.vr > 0) return;
       // trigger on Mach when the chute has a Mach trigger (with an altitude floor), otherwise on altitude
-      if (c.deployMach ? !(this._mach <= c.deployMach || p.alt <= c.deployAlt) : p.alt > c.deployAlt) return;
+      if (c.deployMach ? !(this._mach <= c.deployMach || p.alt - this.o.groundAlt <= c.deployAlt) : p.alt - this.o.groundAlt > c.deployAlt) return;
       if (i > 0 && this.chuteState[i - 1] === 'stowed') return;
       if (this.d.chuteFailures.includes(c.name) || this.d.chuteFailures.includes(i)) { this.chuteState[i] = 'failed'; this.timeline.add(this.t, 'failure', `${c.name} failed to deploy`, { severity: 'critical', component: 'chutes' }); return; }
       const overLimit = this._mach > c.maxMach || this._q > c.maxQ;
@@ -132,7 +133,7 @@ export class EntrySim {
     if (!this.exited && p.alt > this.o.entryAlt + 1000 && p.vr > 0) { this.exited = true; this.finish('skip-out', 'Capsule skipped out of the atmosphere'); }
     if (gl > this.v.gLimit * 1.5) this.finish('overload', `Deceleration ${gl.toFixed(1)} g exceeds structural/crew limit ${this.v.gLimit} g by 50%`);
     if (hs.status === 'FAILURE' || (this.shield.nodes[0].ablated >= this.v.heatShield.ablatorMass - 1e-6)) this.finish('burn-through', `Heat shield failure: ${hs.T.toFixed(0)} K, ablator used ${this.shield.nodes[0].ablated.toFixed(0)} kg`);
-    if (p.alt <= 0) {
+    if (p.alt <= this.o.groundAlt) {
       const vz = -p.vr;
       const ok = vz <= this.v.touchdownLimit && this.maxG <= this.v.gLimit;
       this.touch = { vz, vh: Math.abs(p.vt) };

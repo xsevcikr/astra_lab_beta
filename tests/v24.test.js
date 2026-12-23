@@ -133,9 +133,9 @@ test('PSLV-XL: burn times and the published payload reach a low point at 200 km;
   assert.ok(Math.abs(r.rows.find((x) => x.id === 'liftoffMassCtx').err) < 0.02);
 });
 
-test('Vega: the three solid stages burn for their published times; the published payload does NOT reach 700 km (documented miss)', { timeout: 120000 }, () => {
+test('Vega: the three solid stages burn for their published times; the published payload reaches 700 km since closed-loop guidance (3.0)', { timeout: 120000 }, () => {
   const r = runValidationFlight('vega', { quick: true });
   for (const id of ['s1Burn', 's2Burn', 's3Burn']) assert.equal(r.rows.find((x) => x.id === id).status, 'pass', id);
-  assert.equal(r.rows.find((x) => x.id === 'reachedOrbit').status, 'fail', 'the page must keep saying it is not matched');
+  assert.equal(r.rows.find((x) => x.id === 'reachedOrbit').status, 'pass');
   assert.ok(Math.abs(r.rows.find((x) => x.id === 'liftoffMassCtx').err) < 0.03);
 });

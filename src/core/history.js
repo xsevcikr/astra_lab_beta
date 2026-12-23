@@ -6,7 +6,8 @@
 import { analyzeVehicle } from '../vehicles/analysis.js';
 
 export class History {
-  constructor({ limit = 200, branchLimit = 100 } = {}) { this.limit = limit; this.branchLimit = branchLimit; this.stack = []; this.branches = []; this.index = -1; this.counter = 0; }
+  // maxBytes: the whole history is rewritten on every autosave, so big designs (a Saturn V snapshot is ~220 kB) are also capped by size
+  constructor({ limit = 200, branchLimit = 100, maxBytes = 16e6 } = {}) { this.limit = limit; this.branchLimit = branchLimit; this.maxBytes = maxBytes; this.stack = []; this.branches = []; this.index = -1; this.counter = 0; }
 
   /** Record the state *after* a change. `label` is what the user sees in the version list. Returns the version number (the existing one when nothing changed). */
   push(state, label, meta = {}) {
@@ -18,7 +19,21 @@ export class History {
     this.stack.push({ n: ++this.counter, label, ts: new Date().toISOString(), meta, state: json });
     this.index = this.stack.length - 1;
     if (this.stack.length > this.limit) this._trim(this.stack, this.stack.length - this.limit);
+    this._fitBudget();
     return this.stack[this.index].n;
+  }
+  get bytes() { let b = 0; for (const e of this.stack) b += e.state.length; for (const e of this.branches) b += e.state.length; return b; }
+  /** Drop the oldest unnamed snapshots, archived branches first, until the history fits in maxBytes. */
+  _fitBudget() {
+    let over = this.bytes - this.maxBytes;
+    for (const list of [this.branches, this.stack]) {
+      while (over > 0) {
+        const before = list.length, size = list.find((e) => !e.name && e !== this.stack[this.index])?.state.length ?? 0;
+        this._trim(list, 1);
+        if (list.length === before) break;
+        over -= size;
+      }
+    }
   }
   /** Remove `count` oldest unnamed entries (never the current one); named versions stay. */
   _trim(list, count) {

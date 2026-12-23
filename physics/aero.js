@@ -28,8 +28,8 @@ export function normalCoeff(alpha, cnAlpha, planformRatio) {
 
 /** Axial coefficient of a blunt capsule flying heat shield first (Apollo-type, wind-tunnel/flight values: about 1.3 hypersonic, peak near Mach 1). */
 const CAPSULE_TABLE = [[0, 1.15], [0.5, 1.2], [0.9, 1.45], [1.2, 1.6], [2, 1.55], [4, 1.45], [8, 1.35], [25, 1.3]];
-export function capsuleCoeff(mach) {
-  const t = CAPSULE_TABLE;
+export function capsuleCoeff(mach, table) {   // `table`: the vehicle's own [[Mach, coefficient], ...] when it is known (heat shield part, caTable)
+  const t = table ?? CAPSULE_TABLE;
   if (mach <= t[0][0]) return t[0][1];
   for (let i = 1; i < t.length; i++) if (mach <= t[i][0]) { const f = (mach - t[i - 1][0]) / (t[i][0] - t[i - 1][0]); return t[i - 1][1] + f * (t[i][1] - t[i - 1][1]); }
   return t[t.length - 1][1];

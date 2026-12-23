@@ -5,12 +5,13 @@
 // The engine is deterministic: identical (vehicle, mission, environment, settings, commands) give identical results.
 import { G0, SIGMA } from './constants.js';
 import { add, sub, scale, dot, cross, len, norm, clamp, qMul, qConj, qNormalize, qRotate, qFromXAxis, qFromTwoVectors, qFromAxisAngle, angleBetween, madd } from './vec.js';
-import { rk4Step, makeRk4Work } from './integrator.js';
-import { getBody, bodyStateRelParent, bodyStateAbs, fromRoot, toRoot, convertFrame, rotationAngle, surfacePointInertial, corotationVelocity, latLonFromInertial, localFrame, sunDirection, solarFlux, listBodies } from './bodies.js';
-import { Atmosphere } from './atmosphere.js';
+import { rk4Step, makeRk4Work, dp45Step, dp45Factor, makeDp45Work } from './integrator.js';
+import { getBody, bodyStateRelParent, bodyStateAbs, fromRoot, toRoot, convertFrame, rotationAngle, surfacePointInertial, corotationVelocity, spinVector, latLonFromInertial, localFrame, sunDirection, solarFlux, listBodies, msisAtPosition } from './bodies.js';
+import { observedSpaceWeather } from './space-weather.js';
+import { Atmosphere, resolveSpaceWeather, blendAtm, MSIS_TOP, PROFILE_BLEND } from './atmosphere.js';
 import { elementsFromState, circularOrbitState, circularSpeed } from './orbital.js';
 import { ispAtPressure } from './propulsion.js';
-import { zonalAccel, thirdBodies, thirdBodyAccel } from './gravity.js';
+import { zonalAccel, thirdBodies, thirdBodyAccel, sunForSrp, srpAccel } from './gravity.js';
 import { thrustFactor } from './thrust-curves.js';
 import { SloshFlex } from './flex-slosh.js';
 import { axialCoeff, capsuleCoeff, normalCoeff, NOSE_FACTORS, heatingConstant, stagnationHeatFlux } from './aero.js';
@@ -27,6 +28,11 @@ import { makeDebris, DebrisTrack } from './debris.js';
 import { HeatingModel, radiativeHeatFlux } from './heating.js';
 import { PogoModel } from './pogo.js';
 import { FlightController, GNC_DEFAULTS } from './gnc.js';
+import { BoosterTrack, destination } from './booster-recovery.js';
+
+/** Linear interpolation in a [[x, y], ...] table, held constant beyond its ends. */
+const interp = (t, x) => { if (x <= t[0][0]) return t[0][1]; for (let i = 1; i < t.length; i++) if (x <= t[i][0]) return t[i - 1][1] + (t[i][1] - t[i - 1][1]) * (x - t[i - 1][0]) / (t[i][0] - t[i - 1][0]); return t[t.length - 1][1]; };
+
 
 const DEG = Math.PI / 180;
 function makeRngLocal(seed) { let a = (seed >>> 0) || 1; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -63,10 +69,12 @@ export class Simulation {
     this.home = getBody(this.env.body);
     const snd = this.env.sounding;                                                                                                    // 2.5: a real weather-balloon day (src/core/sounding.js)
     if (snd?.points?.length > 5 && this.home.atmosphere?.model === 'us76') this.home = { ...this.home, atmosphereModel: new Atmosphere({ ...this.home.atmosphere, profile: 'sounding', sounding: snd }) };
+    else if (this.env.atmosphereLayers && this.home.atmosphere) this.home = { ...this.home, atmosphereModel: new Atmosphere({ ...this.home.atmosphere, ...this.env.atmosphereLayers, model: 'layers', g0: this.home.mu / this.home.radius ** 2, radius: this.home.radius }) };   // 3.0: the air of one particular day
     else if (this.env.atmosphereProfile === 'tropical' && this.home.atmosphere?.model === 'us76') this.home = { ...this.home, atmosphereModel: new Atmosphere({ ...this.home.atmosphere, profile: 'tropical' }) };   // 2.4: a warm tropical day instead of the standard atmosphere
     // 2.1 environment: wind and air-density scaling (both off by default, so existing results do not change)
     const wd = this.env.wind, dsc = Number(this.env.densityScale);
     this._densityScale = Number.isFinite(dsc) && dsc > 0 ? dsc : 1;
+    this._msis = this.env.atmosphere === 'msis' ? resolveSpaceWeather((this.env.spaceWeather === 'observed' ? observedSpaceWeather(this.env.epoch) : null) ?? this.env.spaceWeather) : null;   // 2.9: NRLMSISE-00 for the Earth up to 1000 km, opt-in
     this._wind = wd && Number(wd.speed) ? (() => {
       const rr = makeRngLocal(wd.seed ?? 1), toDeg = ((wd.fromDeg ?? 270) + 180) * DEG;                    // direction the wind blows TOWARD
       return { speed: Number(wd.speed), te: Math.sin(toDeg), tn: Math.cos(toDeg), gust: Math.max(0, Math.min(1, wd.gustFraction ?? 0.25)), ph: [rr() * 6.283, rr() * 6.283],
@@ -131,7 +139,7 @@ export class Simulation {
       this.pad = { lat, lon };
       this.terrainDatum = terrainHeight(b.id, lat, lon, this.env.terrainSeed);
       r = surfacePointInertial(b.id, lat, lon, epoch, b.radius + (ini.altitude ?? 0));
-      v = corotationVelocity(b.id, r);
+      v = corotationVelocity(b.id, r, epoch);
       this.onGround = true;
       if (ini.type === 'surface') { this.landed = true; this.landedSafe = true; }
     } else if (ini.type === 'orbit') {
@@ -150,7 +158,7 @@ export class Simulation {
       this.terrainDatum = terrainHeight(b.id, lat, lon, this.env.terrainSeed);
       r = surfacePointInertial(b.id, lat, lon, epoch, b.radius + (ini.altitude ?? 1000));
       const fr = localFrame(r);
-      v = add(corotationVelocity(b.id, r), add(scale(fr.up, ini.vUp ?? 0), add(scale(fr.east, ini.vEast ?? 0), scale(fr.north, ini.vNorth ?? 0))));
+      v = add(corotationVelocity(b.id, r, epoch), add(scale(fr.up, ini.vUp ?? 0), add(scale(fr.east, ini.vEast ?? 0), scale(fr.north, ini.vNorth ?? 0))));
       this.pad = { lat, lon };
     } else if (ini.type === 'state') {
       r = [...ini.r]; v = [...ini.v];
@@ -184,9 +192,19 @@ export class Simulation {
   warn(code, message, data = {}) { this.warnings.push({ t: this.t, code, message, data }); }
   onSeparation(group, spec = null, opts = {}) {
     const entry = { t: this.t, group };
+    opts = { ...opts, epoch: this.env.epoch };
+    if (spec && this._msis && this.primary.id === 'earth') opts = { ...opts, atm: { model: 'msis', epoch: this.env.epoch, ...this._msis } };
     if (spec) {
       // the jettisoned hardware keeps flying: remember its state so that it can be propagated and drawn (physics/debris.js)
       entry.debris = makeDebris(spec, { t: this.t, body: this.primary.id, r: [this.y[0], this.y[1], this.y[2]], v: [this.y[3], this.y[4], this.y[5]], q: [this.y[6], this.y[7], this.y[8], this.y[9]] }, group, opts);
+    }
+    if (opts.recovery && entry.debris) {
+      const k = opts.recovery, e = k.engine, P = this.primary;
+      const target = destination(this.pad.lat, this.pad.lon, (this.mission.meta?.azimuth ?? 90) * DEG, (k.downrangeKm ?? 0) * 1000, P.radius);
+      entry.debris.tumble = [0, 0, 0];
+      entry.debris.recovery = { ...k, engine: { thrustVac: e.thrustVac, ispVac: e.ispVac, ispSl: e.ispSl, minThrottle: e.minThrottle, ignitions: e.ignitions }, area: Math.PI * spec.diameter ** 2 / 4, target, epoch: this.env.epoch };
+      this.recovery = new BoosterTrack(entry.debris).report;
+      this.log('BOOSTER_RECOVERY', this.recovery.landed ? `Booster lands (${k.mode}): ${this.recovery.speed.toFixed(1)} m/s, ${this.recovery.error.toFixed(0)} m from the target, ${this.recovery.propLeft.toFixed(0)} kg propellant left` : `Booster recovery failed (${k.mode})`, { ...this.recovery });
     }
     this.separations.push(entry);
     if (opts.companion && entry.debris) this.companion = { entry, track: new DebrisTrack(entry.debris), groups: spec.groups };
@@ -274,13 +292,14 @@ export class Simulation {
     const comps = fv.presentComponents();
     const D = Math.max(lay.maxDiameter, 0.05), L = Math.max(lay.length, 0.1);
     let cnFins = 0, xFins = 0, finArea = 0;
-    let noseKey = 'flat', hasShield = false, liftToDrag = 0, capsuleShield = false;
+    let noseKey = 'flat', hasShield = false, liftToDrag = 0, capsuleShield = false, caTable = null, ldTable = null;
     for (const c of comps) {
       if (c.kind === 'fin') { const cn = (c.cnAlpha ?? 2.5) * (c.count ?? 1); cnFins += cn; xFins += cn * (lay.placements.get(c.id)?.xc ?? 0); }
-      if (c.kind === 'heat_shield') { hasShield = true; if (c.liftToDrag > 0) { liftToDrag = Math.max(liftToDrag, c.liftToDrag); capsuleShield = true; } }
+      if (c.kind === 'heat_shield') { hasShield = true; if (c.liftToDrag > 0) { liftToDrag = Math.max(liftToDrag, c.liftToDrag); capsuleShield = true; caTable = c.caTable ?? caTable; ldTable = c.ldTable ?? ldTable; } }
     }
-    const topId = lay.stackIds[lay.stackIds.length - 1];
-    const top = topId ? fv.byId.get(topId) : null;
+    // The shape that meets the air is the last part that is stacked. Loose internal parts (a battery with no container) are listed after it in the
+    // layout; up to 2.9 such a battery hid the nose, and the rocket flew with the drag of a flat plate (2.6 x too much).
+    const top = [...lay.stackIds].reverse().map((id) => fv.byId.get(id)).find((c) => c.mount === 'stack' || c.exposed === 'stack') ?? null;
     if (top) noseKey = top.kind === 'nose_cone' ? (top.shape ?? 'ogive') : top.kind === 'fairing' ? 'cone' : top.kind === 'payload' ? 'flat' : 'flat';
     // Body normal force acts at mid-length. 2.7 audit note: slender-body (Barrowman) theory would put the LINEAR part on the nose, but that is for small
     // finless model rockets; real tall launchers (steps, flares, skirts, body lift) have their centre of pressure near mid-length (Saturn V: about 0.48 L from
@@ -293,7 +312,7 @@ export class Simulation {
       planform: (L * D) / ((Math.PI * D * D) / 4),
       noseFactor: NOSE_FACTORS[noseKey] ?? 2.6,
       baseFactor: hasShield ? NOSE_FACTORS.capsule : 3.0,
-      liftToDrag, capsuleShield,
+      liftToDrag, capsuleShield, caTable, ldTable,
     };
     this.fv.updateLeadNode();
   }
@@ -326,6 +345,16 @@ export class Simulation {
     return [sp * (te * ex + tn * nx), sp * (te * ey + tn * ny), sp * (te * ez + tn * nz)];
   }
 
+  /** 2.9: Earth air at (x, y, z), altitude alt, mission time tSim with NRLMSISE-00 on: a sounding / tropical table below its top, blended into
+   *  NRLMSISE-00 over PROFILE_BLEND above it, NRLMSISE-00 alone higher up; null above MSIS_TOP. */
+  _msisAt(x, y, z, alt, tSim) {
+    if (alt >= MSIS_TOP) return null;
+    const am = this.primary.atmosphereModel, top = am.profileTop;
+    if (top && alt <= top) return am.query(alt);
+    const m = msisAtPosition([x, y, z], this.env.epoch + tSim, this._msis);
+    return top && alt < top + PROFILE_BLEND ? blendAtm(am.query(alt), m, (alt - top) / PROFILE_BLEND) : m;
+  }
+
   _evalForces(tau, y, out, _unused) {
     const c = this._ctx;
     const P = this.primary;
@@ -343,9 +372,10 @@ export class Simulation {
     const alt = rm - P.radius;
     const atmM = P.atmosphereModel;
     let rho = 0, aSound = 300, pAmb = 0, Tamb = 0;
-    if (atmM.hasAtmosphere && alt < atmM.dragHeight) { const a = atmM.query(alt); rho = a.rho; aSound = a.a; pAmb = a.p; Tamb = a.T; }
-    const om = P.omega;
-    let vax = y[3] + om * ry, vay = y[4] - om * rx, vaz = y[5];
+    if (this._msis && P.id === 'earth') { const a = this._msisAt(rx, ry, rz, alt, this.t + tau); if (a) { rho = a.rho; aSound = a.a; pAmb = a.p; Tamb = a.T; } }
+    else if (atmM.hasAtmosphere && alt < atmM.dragHeight) { const a = atmM.query(alt); rho = a.rho; aSound = a.a; pAmb = a.p; Tamb = a.T; }
+    const W = this._spin ??= spinVector(P.id, this.env.epoch + this.t);   // the air turns with the planet about its true axis
+    let vax = y[3] - W[1] * rz + W[2] * ry, vay = y[4] - W[2] * rx + W[0] * rz, vaz = y[5] - W[0] * ry + W[1] * rx;
     if (rho > 0) {
       if (this._densityScale !== 1) { rho *= this._densityScale; pAmb *= this._densityScale; }
       if (this._wind) { const wv = this._windAt(rx, ry, rz, rm, alt); vax -= wv[0]; vay -= wv[1]; vaz -= wv[2]; }   // air-relative velocity: the vehicle is pushed by the wind
@@ -360,7 +390,7 @@ export class Simulation {
       mach = speed / aSound; qd = 0.5 * rho * speed * speed;
       const CA0 = axialCoeff(mach);
       const powered = c && c.Tvac > 0;
-      const CA = (g.capsuleShield && cosA < 0) ? capsuleCoeff(mach) : CA0 * (cosA >= 0 ? g.noseFactor : g.baseFactor) * (powered ? 0.88 : 1);
+      const CA = (g.capsuleShield && cosA < 0) ? capsuleCoeff(mach, g.caTable) : CA0 * (cosA >= 0 ? g.noseFactor : g.baseFactor) * (powered ? 0.88 : 1);
       const fa = -qd * g.Sref * CA * cosA;
       const up = [u[0] - cosA * ax[0], u[1] - cosA * ax[1], u[2] - cosA * ax[2]];
       const sinA = len(up);
@@ -391,7 +421,7 @@ export class Simulation {
           e1x /= e1l; e1y /= e1l; e1z /= e1l;
           const e2x = u[1] * e1z - u[2] * e1y, e2y = u[2] * e1x - u[0] * e1z, e2z = u[0] * e1y - u[1] * e1x;
           const bank = this._bank ?? 0, cb = Math.cos(bank), sb = Math.sin(bank);
-          const Lf = g.liftToDrag * drag * Math.min(1, speed / 80);
+          const Lf = (g.ldTable ? interp(g.ldTable, mach) : g.liftToDrag) * (this._liftScale ?? 1) * drag * Math.min(1, speed / 80);
           Fx += Lf * (cb * e1x + sb * e2x); Fy += Lf * (cb * e1y + sb * e2y); Fz += Lf * (cb * e1z + sb * e2z);
           lift += Lf;
         }
@@ -457,6 +487,7 @@ export class Simulation {
     }
     // --- outputs ---
     const invm = 1 / Math.max(m, 1e-6);
+    if (this._srp) { const ga = this._ga; ga[0] = gx; ga[1] = gy; ga[2] = gz; srpAccel(this._srp.sun, P.radius, rx, ry, rz, this._srp.crA * invm, ga); gx = ga[0]; gy = ga[1]; gz = ga[2]; }   // 2.9 solar radiation pressure
     out.ax = gx + Fx * invm; out.ay = gy + Fy * invm; out.az = gz + Fz * invm;
     out.Fx = Fx; out.Fy = Fy; out.Fz = Fz;
     // rotational dynamics in the body frame
@@ -486,6 +517,7 @@ export class Simulation {
 
   _ga = [0, 0, 0];
   _third = null;
+  _srp = null;
   _derivative = (tau, y, dy) => {
     const o = this._dtmp;
     this._evalForces(tau, y, o, 0);
@@ -509,7 +541,7 @@ export class Simulation {
     const y = this.y;
     const r = [y[0], y[1], y[2]];
     const alt = len(r) - P.radius;
-    const pAmb = P.atmosphereModel.hasAtmosphere && alt < P.atmosphereModel.dragHeight ? P.atmosphereModel.query(alt).p : 0;
+    const pAmb = this._msis && P.id === 'earth' ? (this._msisAt(r[0], r[1], r[2], alt, this.t)?.p ?? 0) : P.atmosphereModel.hasAtmosphere && alt < P.atmosphereModel.dragHeight ? P.atmosphereModel.query(alt).p : 0;
     // engines: spool, feed, thrust clusters
     let TgVac = 0, TgLoss = 0, TfVac = 0, TfLoss = 0, mdotTot = 0, xgW = 0, gimbalW = 0;
     let ispSum = 0, ispW = 0, thrustAnyOn = false, avgThr = 0, nOn = 0;
@@ -590,12 +622,17 @@ export class Simulation {
     for (const p of this.fv.parachutes) {
       const c = this.fv.byId.get(p.id);
       if (!c || !this.fv.present(c)) continue;
+      const lag = c.deployDelay ?? 0, area = (c.dragArea ?? 10) * (c.cdTable ? interp(c.cdTable, this.now?.mach ?? 0) : 1);   // deployDelay: mortar fire to line stretch
       if (p.state === 'deploying') {
-        const f = clamp((this.t - p.tDeploy) / Math.max(c.deployTime ?? 4, 0.5), 0, 1);
+        const f = clamp((this.t - p.tDeploy - lag) / Math.max(c.deployTime ?? 4, 0.5), 0, 1);
         p.inflation = f * f;
         if (f >= 1) p.state = 'open';
-        cda += (c.dragArea ?? 10) * p.inflation;
-      } else if (p.state === 'open') { p.inflation = 1; cda += c.dragArea ?? 10; }
+        cda += area * p.inflation * (c.openingLoad ?? 1);
+      } else if (p.state === 'open') {
+        p.inflation = 1;
+        // a supersonic canopy over-expands as it fills and springs back: `openingLoad` is the peak force over the steady one (opt-in, part data)
+        cda += area * (c.openingLoad > 1 ? 1 + (c.openingLoad - 1) * Math.exp(-(this.t - p.tDeploy - lag - (c.deployTime ?? 4)) / 0.4) : 1);
+      }
     }
     return cda;
   }
@@ -672,6 +709,76 @@ export class Simulation {
     const feeds = fv.feedTanks(e);
     return (c.propellants ?? []).every((p) => (feeds[p] ?? []).reduce((s, t) => s + (fv.propMass[t.id] ?? 0), 0) > 1e-3);
   }
+  /**
+   * The rest of the powered ascent as the flight computer sees it (predictive guidance): one or more constant-thrust phases per stage, from the
+   * present thrust, propellant and the mission's own staging events. Separation masses, planned engine cutoffs, thrust curves and jettisons at a height or time are included.
+   */
+  _ascentPlan() {
+    const fv = this.fv, pend = this.executor.pendingEvents(), byId = this.executor.byId, t = this.t;
+    const when = (c) => { if (!c) return null; if (c.type === 'time') return c.value; if (c.type === 'event') { const e = byId.get(c.id); if (e?.status === 'done') return e.tDone + (c.delay ?? 0); } return null; };
+    const groupMass = (g) => fv.presentComponents().reduce((s, c) => s + ((c.group ?? '') === g ? (c.mass ?? 0) * (c.count ?? 1) : 0), 0);
+    const phasesOf = (group, tIgn, coast) => {   // tIgn: absolute ignition time (now or earlier for the running stage)
+      const engs = fv.activeEngines().filter((e) => e.group === group && !e.failed && e.state !== 'spent' && (e.state === 'on' || e.ignitionsLeft > 0) && !(e.state !== 'on' && tIgn <= t));
+      if (!engs.length) return [];
+      const start = Math.max(t, tIgn);
+      const cuts = new Map();
+      for (const ev of pend) if (ev.action?.type === 'SHUTDOWN' && ev.action.engine) {
+        let tc = when(ev.condition);
+        if (tc == null && ev.condition?.type === 'event') { const ref = byId.get(ev.condition.id); if (ref?.action?.type === 'IGNITE' && ref.action.group === group) tc = tIgn + (ev.condition.delay ?? 0); }
+        if (tc != null) cuts.set(ev.action.engine, tc);
+      }
+      // propellant this stage can really burn: limited by whichever tank runs out first at the engines' mixture ratio
+      let prop = 0;
+      const lead = engs[0], c0 = lead.comp;
+      if (c0.solid) prop = fv.propMass[c0.id] ?? 0;
+      else {
+        const feeds = fv.feedTanks(lead), mr = c0.mixtureRatio ?? 2.3, have = (c0.propellants ?? []).map((p) => (feeds[p] ?? []).reduce((s, x) => s + (fv.propMass[x.id] ?? 0), 0));
+        if (have.length === 2) { const ox = fv.presentComponents().some((x) => x.kind === 'oxidizer_tank' && x.group === group && x.propellant === c0.propellants[1]) ? 1 : 0; prop = Math.min(have[ox] / (mr / (1 + mr)), have[1 - ox] * (1 + mr)); } else prop = have.reduce((a, b) => a + b, 0);
+      }
+      prop -= 0.004 * fv.propellantInGroup(group).capacity;   // the mission separates a stage at 0.4 % left
+      const knots = new Set([start]);
+      for (const tc of cuts.values()) if (tc > start) knots.add(tc);
+      for (const e of engs) for (const [x] of e.comp.thrustCurveTime ?? []) { const tk = (e.ignitionTime != null && e.state === 'on' ? e.ignitionTime : tIgn) + x; if (tk > start) knots.add(tk); }
+      const ks = [...knots].sort((a, b) => a - b), out = [];
+      for (let i = 0; i < ks.length && prop > 1e-6; i++) {
+        const a = ks[i], b = ks[i + 1] ?? Infinity, mid = b === Infinity ? a + 1 : (a + b) / 2;
+        let F = 0, md = 0;
+        for (const e of engs) {
+          if ((cuts.get(e.id) ?? cuts.get(e.comp.id) ?? Infinity) <= a) continue;
+          const f = e.comp.thrustVac * (e.comp.count ?? 1) * (e.derate ?? 1) * (e.state === 'on' && !e.comp.solid ? Math.max(e.cmd, 0.01) : 1) * thrustFactor(e.comp, e.burned, mid - (e.ignitionTime != null && e.state === 'on' ? e.ignitionTime : tIgn));
+          F += f; md += f / (e.comp.ispVac * G0);
+        }
+        if (!(md > 0)) break;
+        const T = Math.min(b - a, prop / md);
+        out.push({ coast: i === 0 ? coast : 0, F, mdot: md, T, drop: 0, group }); prop -= md * T;
+      }
+      return out;
+    };
+    const phases = [], jettisons = [];
+    // the running stage, then every stage the mission still has to light
+    const on = fv.activeEngines().filter((e) => e.state === 'on' && !e.failed);
+    let tEnd = t;
+    const add = (list, group) => { for (const ph of list) { phases.push(ph); tEnd += ph.coast + ph.T; } if (list.length) list[list.length - 1].drop = 0; return group; };
+    let cur = null;
+    if (on.length) cur = add(phasesOf(on[0].group, t, 0), on[0].group);
+    for (const ev of pend) {
+      if (ev.action?.type !== 'IGNITE' || !ev.action.group || ev.action.group === cur) continue;
+      const c = ev.condition; if (c?.type !== 'event') continue;
+      const ref = byId.get(c.id);
+      let tIgn = when(c);
+      if (tIgn == null) { if (ref?.action?.type !== 'SEPARATE') continue; tIgn = tEnd + (c.delay ?? 0); if (phases.length) phases[phases.length - 1].drop = groupMass(ref.action.group) + 0.004 * fv.propellantInGroup(ref.action.group).capacity; }
+      const spool = 0.5 * Math.max(0, ...fv.activeEngines().filter((e) => e.group === ev.action.group).map((e) => e.comp.spoolTime ?? 0.5));
+      cur = add(phasesOf(ev.action.group, tIgn, Math.max(0, tIgn - tEnd) + spool), ev.action.group);
+    }
+    for (const ev of pend) {
+      if (ev.action?.type !== 'SEPARATE' || !ev.action.group || phases.some((ph) => ph.group === ev.action.group)) continue;
+      const cs = ev.condition?.type === 'all' ? ev.condition.conditions : [ev.condition], alt = cs.find((c) => c?.type === 'altitude');
+      if (alt) jettisons.push({ mass: groupMass(ev.action.group), r: this.primary.radius + alt.value });
+      else { const tj = when(ev.condition); if (tj != null) jettisons.push({ mass: groupMass(ev.action.group), r: 0 }); }
+    }
+    jettisons.sort((a, b) => a.r - b.r);
+    return { phases, jettisons };
+  }
   pendingBurns() { return this.executor.pendingEvents().some((e) => ['IGNITE', 'BURN', 'COURSE_CORRECTION'].includes(e.action?.type)); }
 
   // ---------------------------------------------------------------------------------------------------------
@@ -686,7 +793,7 @@ export class Simulation {
     const accelThrust = cmdAccel;
     const inAtm = n.q > 0.05;
     const cap = s.coastCap[s.accuracy] ?? 2;
-    let dt;
+    let dt, dpCoast = false;
     if (this.onGround) dt = thrusting ? base : Math.min(cap, 0.5);
     else if (thrusting && accelThrust > 0.05) dt = base;
     else if (inAtm || (this.landingActive() && n.radarAlt < 5000)) dt = base;
@@ -697,7 +804,16 @@ export class Simulation {
       const primaryCap = this.primary.id === 'sun' ? 21600 : (thrusting ? 5 : cap);
       dt = clamp(dyn, base, Math.max(primaryCap, base));
       if (this.primary.id === 'sun' || (this.primary.parent && r > 20 * this.primary.radius && !thrusting)) dt = clamp(dyn, base, Math.max(cap * 30, 600)); // far-field coast
+      if (s.integrator === 'dp45' && !thrusting) {
+        // 2.9 adaptive coast (drag, J2-J4 and third bodies are in its derivative): the error-controlled step, never longer than the fixed-step coast step or the telemetry interval, whichever is longer
+        dt = Math.min(this._dpH ?? dt, Math.max(dt, this._recordInterval()));
+        const left = (this.mission.maxTime ?? s.maxTime) - this.t;   // the mission time limit is not stepped over either
+        if (left > 0 && left < dt) dt = left;
+        dpCoast = true;
+      }
     }
+    this._dpCoast = dpCoast;
+    if (!dpCoast) this._dpH = undefined;
     // do not overshoot timed events
     const nd = this.executor.nextTimedDelta();
     if (nd < dt) dt = Math.max(nd, 1e-3);
@@ -762,7 +878,7 @@ export class Simulation {
     const P = this.primary;
     const q = [y[6], y[7], y[8], y[9]];
     const fr = localFrame(r);
-    const vAir = sub(v, [-P.omega * y[1], P.omega * y[0], 0]);
+    const W = this._spin = spinVector(P.id, this.env.epoch + this.t), vAir = sub(v, cross(W, r));
     const info = this.now;
     // guidance that names an engine group (the lunar module's descent stage) sees only that group's thrust and throttle limit
     const gGroup = this.guidance.params?.group ?? null;
@@ -770,15 +886,17 @@ export class Simulation {
     const thrustMax = gEngines.reduce((s, e) => s + (e.failed || e.state === 'spent' ? 0 : e.comp.thrustVac * (e.comp.count ?? 1) * (e.derate ?? 1)), 0);
     const gctx = {
       t: this.t, r, v, vAir, vRel: vAir, alt: info.alt ?? 0, radarAlt: info.radarAlt ?? info.alt ?? 0, qdyn: info.q ?? 0, radius: P.radius, mu: P.mu, mass: fv.mass,
-      dirBody: qRotate(q, [1, 0, 0]), sunDir: this._sunDir ?? [1, 0, 0], earthDir: this._earthDir ?? null, thrustMax, gLocal: P.mu / (len(r) ** 2), omega: P.omega,
+      dirBody: qRotate(q, [1, 0, 0]), sunDir: this._sunDir ?? [1, 0, 0], earthDir: this._earthDir ?? null, thrustMax, gLocal: P.mu / (len(r) ** 2), omega: P.omega, spin: W,
       surfacePoint: (lat, lon, tt, hh) => surfacePointInertial(P.id, lat, lon, this.env.epoch + tt, P.radius + hh),
       latLon: (rr, tt) => latLonFromInertial(P.id, rr, this.env.epoch + tt), terrainAt: (lat, lon) => this._terrainAlt(lat, lon),
       target: (this.companion && this.companion.track.body.id === P.id) ? this.companion.track.stateAt(this.t) : null,
       dragAccel: (info.drag ?? 0) / fv.mass, liftToDrag: this.geom?.liftToDrag ?? 0, minThrottle: Math.max(...gEngines.map((e) => e.comp.minThrottle ?? 0), 0), thrustAccel: (info.thrust ?? 0) > 0 ? info.thrust / fv.mass : thrustMax / fv.mass, exhaustVelocity: (this.lastIspVac ?? 0) * G0,
+      ascentPlan: () => this._ascentPlan(),
     };
     const gout = guidanceStep(this.guidance, gctx);
     this.guidanceInfo = gout.info ?? null;
     this._bank = gout.bank ?? 0;
+    this._liftScale = gout.liftScale ?? 1;
     fv.shieldForward = this.guidance.mode === 'entry' || this.guidance.mode === 'lifting_entry';
     if (gout.ignite) {
       const grp = this.guidance.params.group;
@@ -799,6 +917,8 @@ export class Simulation {
     // ---------------- flight integration ----------------
     const tb = this.settings.thirdBody ? thirdBodies(this.primary.id, this.env.epoch + this.t + dt / 2) : null;   // positions at mid-step, held through the step
     this._third = tb && tb.length ? tb : null;
+    const sun = this.settings.srp ? sunForSrp(this.primary.id, this.env.epoch + this.t + dt / 2) : null;   // 2.9 opt-in; Cr 1.3 and the reference area unless given
+    this._srp = sun ? { sun, crA: (this.settings.srpCr > 0 ? this.settings.srpCr : 1.3) * (this.settings.srpArea > 0 ? this.settings.srpArea : (this.geom?.Sref ?? 1)) } : null;
     const ctx = this._buildContext(dt, dirCmd);
     this._ctx = ctx;
     if (this.settings.slosh || this.settings.flex) this._applySloshFlex(ctx, dt);
@@ -819,24 +939,26 @@ export class Simulation {
         const k = -this.primary.mu / (rr * rr * rr);
         dy[0] = yy[3]; dy[1] = yy[4]; dy[2] = yy[5];
         dy[3] = k * yy[0]; dy[4] = k * yy[1]; dy[5] = k * yy[2];
-        if ((this.settings.j2 && (this.primary.j2 || this.primary.j3 || this.primary.j4)) || this._third) {
+        if ((this.settings.j2 && (this.primary.j2 || this.primary.j3 || this.primary.j4)) || this._third || this._srp) {
           const ga = [dy[3], dy[4], dy[5]];
           if (this.settings.j2) zonalAccel(this.primary, yy[0], yy[1], yy[2], ga);
           if (this._third) thirdBodyAccel(this._third, yy[0], yy[1], yy[2], ga);
+          if (this._srp) srpAccel(this._srp.sun, this.primary.radius, yy[0], yy[1], yy[2], this._srp.crA / mAvg, ga);
           dy[3] = ga[0]; dy[4] = ga[1]; dy[5] = ga[2];
         }
         // 2.7 drag in the long coast steps: free-molecular flow, Cd 2.2 on the cross-section facing the flow (end-on area Sref). Without it every orbit lasted forever.
         const Pm = this.primary, am = Pm.atmosphereModel;
-        if (dragOn && rr - Pm.radius < am.dragHeight) {
-          const rho = am.density(rr - Pm.radius) * this._densityScale;
+        const msis = this._msis && Pm.id === 'earth';
+        if (dragOn && rr - Pm.radius < (msis ? MSIS_TOP : am.dragHeight)) {
+          const rho = (msis ? this._msisAt(yy[0], yy[1], yy[2], rr - Pm.radius, tt)?.rho ?? 0 : am.density(rr - Pm.radius)) * this._densityScale;
           if (rho > 0) {
-            const vx = yy[3] + Pm.omega * yy[1], vy = yy[4] - Pm.omega * yy[0], vz = yy[5], vm = Math.hypot(vx, vy, vz), kd = -0.5 * rho * vm * dragCdA / mAvg;
+            const W = this._spin ??= spinVector(Pm.id, this.env.epoch + this.t), vx = yy[3] - W[1] * yy[2] + W[2] * yy[1], vy = yy[4] - W[2] * yy[0] + W[0] * yy[2], vz = yy[5] - W[0] * yy[1] + W[1] * yy[0], vm = Math.hypot(vx, vy, vz), kd = -0.5 * rho * vm * dragCdA / mAvg;
             dy[3] += kd * vx; dy[4] += kd * vy; dy[5] += kd * vz;
           }
         }
-        for (let i = 6; i < 13; i++) dy[i] = 0;
+        for (let i = 6; i < dy.length; i++) dy[i] = 0;
       };
-      rk4Step(f, this.t, y, dt, w0);
+      if (this._dpCoast) this._dpCoastStep(f, dt); else rk4Step(f, this.t, y, dt, w0);
       this._slewAttitude(dt, ctx, dirCmd);
       this._evalForces(dt, y, this.tmpOut, 0);
     } else {
@@ -851,6 +973,26 @@ export class Simulation {
     // RCS propellant use
     this._consumeRcs(dt, this.tmpOut.usedRcs);
     this._lastCtx = ctx;
+  }
+
+  /** 2.9: cover the coast step [t, t+dt] exactly with error-controlled Dormand-Prince RK5(4) substeps (translation only, like the RK4 coast). */
+  _dpCoastStep(f, dt) {
+    const y = this.y, w = this._dpWork ??= makeDp45Work(6), y6 = w.y6 ??= new Float64Array(6);
+    const rtol = this.settings.tolerance ?? 1e-13, prev = this._dpH ?? dt;
+    const atol = w.atol ??= new Float64Array(6).fill(rtol);   // absolute floor: tolerance x 1 m and x 1 m/s (relative part dominates in orbit)
+    for (let i = 0; i < 6; i++) y6[i] = y[i];
+    let t = this.t, left = dt, h = dt, fac = 1, rejected = false;
+    f(t, y6, w.k[0]);
+    while (left > 0) {
+      const hh = left <= 1.01 * h ? left : h;   // finish the outer step instead of leaving a sliver
+      const err = dp45Step(f, t, y6, hh, w, rtol, atol, 3);
+      fac = dp45Factor(err, rejected);
+      if (err <= 1 || !Number.isFinite(err) || hh < 1e-6 * dt) { y6.set(w.y5); const k0 = w.k[0]; w.k[0] = w.k[6]; w.k[6] = k0; t += hh; left -= hh; rejected = false; } else rejected = true;
+      h = hh * fac;
+    }
+    for (let i = 0; i < 6; i++) y[i] = y6[i];
+    // a step shortened by an event says nothing against the longer proposal unless its error asked for less than the maximum growth
+    this._dpH = fac === 5 && prev > h ? prev : h;
   }
 
   _slewAttitude(dt, ctx, dirCmd) {
@@ -897,7 +1039,7 @@ export class Simulation {
     const pos = surfacePointInertial(P.id, this.pad.lat, this.pad.lon, this.env.epoch + tNew, P.radius + h);
     const up = norm(pos);
     // available thrust along local vertical at sea-level pressure (pad)
-    const pAmb = P.atmosphereModel.hasAtmosphere ? P.atmosphereModel.query(h).p : 0;
+    const pAmb = this._msis && P.id === 'earth' ? (this._msisAt(pos[0], pos[1], pos[2], h, tNew)?.p ?? 0) : P.atmosphereModel.hasAtmosphere ? P.atmosphereModel.query(h).p : 0;
     const pf = clamp(pAmb / 101325, 0, 1);
     const T = Math.max(ctx.TgVac - pf * ctx.TgLoss, 0) + Math.max(ctx.TfVac - pf * ctx.TfLoss, 0);
     const m = ctx.m0 - ctx.mdot * dt;
@@ -910,7 +1052,7 @@ export class Simulation {
       this._forceRecord = true;
     }
     // hold state on surface
-    const v = corotationVelocity(P.id, pos);
+    const v = corotationVelocity(P.id, pos, this.env.epoch + tNew);
     y[0] = pos[0]; y[1] = pos[1]; y[2] = pos[2]; y[3] = v[0]; y[4] = v[1]; y[5] = v[2];
     if (this.rover && this.landed) {
       // body +X follows the terrain normal; rotation about it follows the heading (solar panels and antennas see the real tilt)
@@ -1134,7 +1276,7 @@ export class Simulation {
       for (let i = 0; i < 3; i++) { y[i] = rP[i] + s.r[i]; y[3 + i] = vP[i] + s.v[i]; }
       this._reframeAttitude(P.id, parent.id);
       this.log('SOI', `Left ${P.name} sphere of influence, now in ${parent.name} frame`, { from: P.id, to: parent.id });
-      this.primary = parent; this._forceRecord = true; this.limitsDirty = true;
+      this.primary = parent; this._spin = null; this._forceRecord = true; this.limitsDirty = true;
       this.visited ??= new Set(); this.visited.add(parent.id);
       return;
     }
@@ -1148,7 +1290,7 @@ export class Simulation {
         for (let i = 0; i < 3; i++) { y[i] = rC[i]; y[3 + i] = vC[i]; }
         this._reframeAttitude(P.id, C.id);
         this.log('SOI', `Entered ${C.name} sphere of influence`, { from: P.id, to: C.id });
-        this.primary = C; this._forceRecord = true; this.limitsDirty = true;
+        this.primary = C; this._spin = null; this._forceRecord = true; this.limitsDirty = true;
         this.visited ??= new Set(); this.visited.add(C.id);
         this.closestApproach = { body: C.id, alt: Infinity };
         return;
@@ -1173,7 +1315,7 @@ export class Simulation {
     if (this._radarAlt > 0) return;
     // touchdown
     const up = norm(r);
-    const vRel = sub([y[3], y[4], y[5]], corotationVelocity(P.id, r));
+    const vRel = sub([y[3], y[4], y[5]], corotationVelocity(P.id, r, this.env.epoch + this.t));
     const vUp = dot(vRel, up);
     if (vUp >= 0.05 && !this.landed) { return; }
     this._touchdown(r, up, vRel, ll, th);
@@ -1247,7 +1389,7 @@ export class Simulation {
     const el = elementsFromState(P.mu, r, v);
     const ll = latLonFromInertial(P.id, r, this.env.epoch + this.t);
     const vAir = o.vAir ?? [0, 0, 0];
-    const vRel = sub(v, corotationVelocity(P.id, r));
+    const vRel = sub(v, corotationVelocity(P.id, r, this.env.epoch + this.t));
     const vUp = dot(vRel, up);
     const hSpeed = len(sub(vRel, scale(up, vUp)));
     const mp = fv.mp;
@@ -1304,12 +1446,16 @@ export class Simulation {
     return 2 * P.radius * Math.asin(Math.min(1, Math.sqrt(a)));
   }
 
-  _record(force) {
+  _recordInterval() {
     const n = this.now;
     const powered = this._thrustAnyOn || (n.thrust ?? 0) > 0;
     const inAtm = (n.rho ?? 0) > 1e-10;
     let interval = powered || inAtm || this.landingActive() ? 0.1 : clamp((Number.isFinite(n.period) ? n.period : 600) / 300, 1, 30);
     if (this.onGround && !powered) interval = 1;
+    return interval;
+  }
+  _record(force) {
+    const n = this.now, interval = this._recordInterval();
     if (force || this._forceRecord || this.t - this.lastRecordT >= interval - 1e-9) {
       this.telemetry.push(n);
       this.lastRecordT = this.t; this._forceRecord = false;
@@ -1460,7 +1606,7 @@ export class Simulation {
         maxQ: this.monitor.maxes.q, maxG: this.monitor.maxes.gload, maxAlt: this.summaryMax.alt ?? 0, maxMach: this.monitor.maxes.mach, maxAoA: this.monitor.maxes.aoa, maxQAlpha: this.monitor.maxes.qAlpha,
         maxStructRatio: this.monitor.maxes.structRatio, maxHeatFlux: this.monitor.maxes.heatFlux, maxNoseTemp: this.monitor.maxes.tempLead,
         finalMass: n.mass, propellantLeft: n.propMass, finalOrbit: { apo: n.apo, peri: n.peri, ecc: n.ecc, incl: n.incl, period: n.period, primary: this.primary.id },
-        deltaV: { ...this.budget }, separations: [...this.separations], stageReserves: [...(this.fv.discardLog ?? [])], touchdown: this.touchdown ?? null,
+        deltaV: { ...this.budget }, separations: [...this.separations], stageReserves: [...(this.fv.discardLog ?? [])], touchdown: this.touchdown ?? null, ...(this.recovery ? { recovery: this.recovery } : {}),
         liftoffTime: this.tLiftoff, dataDownlinkedBits: this.fv.dataDownlinked, linkTimeS: this.commStats.linkTime, steps: this.stepCount,
         heating: this.heating.summary(), pogo: this.settings.pogo ? { ...this.pogo.peak } : null, gnc: this.fc ? this.fc.summary() : null,
       },
